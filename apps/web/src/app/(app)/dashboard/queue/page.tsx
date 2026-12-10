@@ -31,6 +31,7 @@ import {
   dequeueNote,
   errorMessage,
   getQueue,
+  isAbortError,
   postAllQueue,
   reorderQueue,
 } from '@/lib/api';
@@ -188,8 +189,11 @@ export default function QueuePage() {
 
   const dequeueMutation = useMutation({
     mutationFn: (noteId: string) => dequeueNote(noteId),
-    onMutate: async (noteId) => {
-      await queryClient.cancelQueries({ queryKey: queryKeys.queue });
+    onMutate: (noteId) => {
+      void queryClient.cancelQueries(
+        { queryKey: queryKeys.queue },
+        { revert: false, silent: true },
+      );
       const previous = queryClient.getQueryData<QueueSnapshotDto>(queryKeys.queue);
       if (previous) {
         queryClient.setQueryData<QueueSnapshotDto>(queryKeys.queue, {
@@ -204,6 +208,7 @@ export default function QueuePage() {
     },
     onError: (error, _noteId, context) => {
       if (context?.previous) queryClient.setQueryData(queryKeys.queue, context.previous);
+      if (isAbortError(error)) return;
       toast.error(errorMessage(error));
     },
     onSuccess: (notice) => {
@@ -215,14 +220,18 @@ export default function QueuePage() {
 
   const reorderMutation = useMutation({
     mutationFn: (ids: string[]) => reorderQueue(ids),
-    onMutate: async (ids) => {
-      await queryClient.cancelQueries({ queryKey: queryKeys.queue });
+    onMutate: (ids) => {
+      void queryClient.cancelQueries(
+        { queryKey: queryKeys.queue },
+        { revert: false, silent: true },
+      );
       const previous = queryClient.getQueryData<QueueSnapshotDto>(queryKeys.queue);
       if (previous) queryClient.setQueryData(queryKeys.queue, reorderSnapshot(previous, ids));
       return { previous } satisfies SnapshotContext;
     },
     onError: (error, _ids, context) => {
       if (context?.previous) queryClient.setQueryData(queryKeys.queue, context.previous);
+      if (isAbortError(error)) return;
       toast.error(errorMessage(error));
     },
     onSuccess: (notice) => {
@@ -235,8 +244,11 @@ export default function QueuePage() {
 
   const postAllMutation = useMutation({
     mutationFn: () => postAllQueue(),
-    onMutate: async () => {
-      await queryClient.cancelQueries({ queryKey: queryKeys.queue });
+    onMutate: () => {
+      void queryClient.cancelQueries(
+        { queryKey: queryKeys.queue },
+        { revert: false, silent: true },
+      );
       const previous = queryClient.getQueryData<QueueSnapshotDto>(queryKeys.queue);
       if (previous) {
         queryClient.setQueryData<QueueSnapshotDto>(queryKeys.queue, {
@@ -252,6 +264,7 @@ export default function QueuePage() {
     },
     onError: (error, _vars, context) => {
       if (context?.previous) queryClient.setQueryData(queryKeys.queue, context.previous);
+      if (isAbortError(error)) return;
       toast.error(errorMessage(error));
     },
     onSuccess: (notice) => {
@@ -290,7 +303,7 @@ export default function QueuePage() {
         <PageHeader
           label="Publishing"
           title="The queue."
-          description="Ten slots, visible progress, and a clear moment when each note leaves the desk."
+          description="Watch each note move from waiting to published."
         />
         <QueryError error={queueQuery.error} onRetry={() => void queueQuery.refetch()} />
       </div>
@@ -302,7 +315,7 @@ export default function QueuePage() {
       <PageHeader
         label="Publishing"
         title="The queue."
-        description="Ten fixed slots. Notes wait here, fill while publishing, then release when they pass review or fail. Live updates arrive over SSE."
+        description="Watch each note move from waiting to published."
         actions={
           <>
             <Button
@@ -367,7 +380,7 @@ export default function QueuePage() {
           className="mt-5 flex flex-col gap-1 rounded-sm border border-signal/40 bg-signal-soft/60 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
         >
           <p>
-            <span className="font-medium">Queue full — 10 of 10.</span>{' '}
+            <span className="font-medium">Queue full. 10 of 10.</span>{' '}
             Publishing or removing a note frees a slot before another can be added.
           </p>
           <Link
@@ -654,10 +667,8 @@ export default function QueuePage() {
       </section>
 
       <p className="mt-8 border-t border-border pt-4 text-2xs leading-relaxed text-muted-foreground">
-        Capacity counts notes in <span className="font-medium">queued</span> and{' '}
-        <span className="font-medium">publishing</span> states. Published, declined, and failed
-        notes leave their slot automatically; the progress strip resets to the notes currently in
-        motion.
+        Notes leave their slot when they publish, are declined, or fail. The progress strip follows
+        the notes currently in motion.
       </p>
     </div>
   );

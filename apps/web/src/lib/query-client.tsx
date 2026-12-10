@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { isAbortError } from './api';
 
 export function QueryProvider({ children }: { children: ReactNode }) {
   const [client] = useState(
@@ -10,7 +11,7 @@ export function QueryProvider({ children }: { children: ReactNode }) {
         defaultOptions: {
           queries: {
             staleTime: 30_000,
-            retry: 1,
+            retry: (failureCount, error) => !isAbortError(error) && failureCount < 1,
             refetchOnWindowFocus: false,
           },
           mutations: {

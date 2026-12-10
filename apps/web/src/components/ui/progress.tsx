@@ -30,7 +30,7 @@ export function Progress({
         aria-valuemax={safeMax}
         aria-valuenow={clamped}
         aria-valuetext={`${percent}%`}
-        className="relative h-2 w-full overflow-hidden rounded-full bg-muted"
+        className="relative h-2 w-full overflow-hidden rounded-full bg-muted shadow-[inset_0_1px_2px_hsl(var(--foreground)/0.08)]"
       >
         <div
           className={cn(

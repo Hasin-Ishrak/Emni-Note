@@ -128,8 +128,8 @@ function FeedContent() {
                   kept in the open.
                 </h1>
                 <p className="mt-6 max-w-xl text-base leading-relaxed text-muted-foreground">
-                  A working desk for daily jottings and long-form work. Each piece is written,
-                  read once more, and then published here — nothing else in between.
+                  A working desk for daily jottings and long-form pieces, written and published
+                  with care.
                 </p>
 
                 <form
@@ -169,10 +169,10 @@ function FeedContent() {
               </div>
 
               <aside className="hidden lg:block" aria-label="About this desk">
-                <div className="relative border border-border bg-card/70 p-6">
+                <div className="relative rounded-xl border border-border bg-card/70 p-6 shadow-paper transition-all duration-300 hover:-translate-y-1 hover:shadow-lift">
                   <span
                     aria-hidden="true"
-                    className="absolute -top-[7px] left-6 h-[13px] w-[13px] rotate-45 border-l border-t border-border bg-card"
+                    className="absolute -top-[7px] left-6 h-[13px] w-[13px] rotate-45 rounded-tl-[2px] border-l border-t border-border bg-card"
                   />
                   <p className="serif-italic text-lg leading-snug text-foreground">
                     Two kinds of work live here.
@@ -218,8 +218,8 @@ function FeedContent() {
                     {feed.isFetching && !feed.isPending
                       ? 'Updating the shelf…'
                       : hasFilters
-                        ? 'Filtered notes, newest first.'
-                        : 'Newest first, no algorithm in sight.'}
+                        ? 'Showing filtered notes.'
+                        : 'Fresh from the desk.'}
                   </p>
                 </div>
 
@@ -237,10 +237,10 @@ function FeedContent() {
                         onClick={() => handleCategory(option.value)}
                         aria-pressed={active}
                         className={cn(
-                          'min-h-11 rounded-sm border px-3.5 text-sm transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                          'min-h-11 rounded-lg border px-3.5 text-sm transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
                           active
-                            ? 'border-brand bg-brand-soft font-medium text-brand'
-                            : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground',
+                            ? 'border-brand bg-brand-soft font-medium text-brand shadow-sm'
+                            : 'border-transparent text-muted-foreground hover:border-border hover:bg-muted/50 hover:text-foreground',
                         )}
                       >
                         {option.label}
@@ -268,7 +268,7 @@ function FeedContent() {
                     description={
                       hasFilters
                         ? 'Try a different phrase, or clear the filters to see everything published so far.'
-                        : 'No notes have been published yet. The first one will appear here as soon as it clears review.'
+                        : 'No notes have been published yet. The first one will appear here as soon as it is ready.'
                     }
                     className="my-8"
                     action={
@@ -318,7 +318,7 @@ function FeedContent() {
                       Have notes of your own?
                     </p>
                     <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                      Sign in to like, comment, and share. Authors get a desk, a queue, and a
+                      Sign in to like, comment, and share. Authors get a desk of their own and a
                       publishing history.
                     </p>
                     <div className="mt-4 flex flex-col gap-2">
@@ -339,7 +339,7 @@ function FeedContent() {
                       Back to your desk.
                     </p>
                     <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                      Drafts, the publishing queue, and everything you have written.
+                      Drafts, notes in review, and everything you have published.
                     </p>
                     <Button asChild size="sm" className="mt-4">
                       <Link href={user.role === 'ADMIN' ? '/admin/review' : '/dashboard'}>

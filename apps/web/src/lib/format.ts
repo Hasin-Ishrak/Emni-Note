@@ -37,22 +37,22 @@ function toDate(value: string | number | Date | null | undefined): Date | null {
 
 export function formatDate(value: string | number | Date | null | undefined): string {
   const date = toDate(value);
-  return date ? dateFormatter.format(date) : '—';
+  return date ? dateFormatter.format(date) : 'Not set';
 }
 
 export function formatShortDate(value: string | number | Date | null | undefined): string {
   const date = toDate(value);
-  return date ? shortDateFormatter.format(date) : '—';
+  return date ? shortDateFormatter.format(date) : 'Not set';
 }
 
 export function formatDateTime(value: string | number | Date | null | undefined): string {
   const date = toDate(value);
-  return date ? dateTimeFormatter.format(date) : '—';
+  return date ? dateTimeFormatter.format(date) : 'Not set';
 }
 
 export function formatTime(value: string | number | Date | null | undefined): string {
   const date = toDate(value);
-  return date ? timeFormatter.format(date) : '—';
+  return date ? timeFormatter.format(date) : 'Not set';
 }
 
 export function formatCount(value: number | null | undefined): string {
@@ -61,7 +61,7 @@ export function formatCount(value: number | null | undefined): string {
 
 export function relativeTime(value: string | number | Date | null | undefined): string {
   const date = toDate(value);
-  if (!date) return '—';
+  if (!date) return 'Not set';
   const diffMs = date.getTime() - Date.now();
   const diffMinutes = Math.round(diffMs / 60_000);
 

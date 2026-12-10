@@ -51,7 +51,7 @@ export default function NotePage() {
   const note = noteQuery.data;
 
   useEffect(() => {
-    if (note) document.title = `${note.title} — Emni`;
+    if (note) document.title = `${note.title} · Emni`;
   }, [note]);
 
   const notFound = isApiError(noteQuery.error) && noteQuery.error.status === 404;
@@ -65,7 +65,7 @@ export default function NotePage() {
 
         {notFound && (
           <div className="mx-auto flex max-w-xl flex-col items-start px-5 py-24 lg:px-8">
-            <span className="flex size-12 items-center justify-center rounded-sm border border-border bg-card text-brand">
+            <span className="flex size-12 items-center justify-center rounded-xl border border-border bg-card text-brand shadow-sm">
               <BookX className="size-5" aria-hidden="true" />
             </span>
             <h1 className="mt-6 font-serif text-4xl font-medium tracking-tight">
@@ -100,7 +100,7 @@ export default function NotePage() {
             <nav aria-label="Breadcrumb" className="flex flex-wrap items-center justify-between gap-3">
               <Link
                 href="/"
-                className="inline-flex min-h-11 items-center gap-2 rounded-sm text-sm text-muted-foreground transition-colors hover:text-foreground"
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
               >
                 <ArrowLeft className="size-4" aria-hidden="true" />
                 Reading

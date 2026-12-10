@@ -36,8 +36,7 @@ export function ReadingPreview({ content }: { content: string }) {
       <div className="flex min-h-[20rem] flex-col items-start justify-center rounded-md border border-dashed border-border p-8">
         <p className="font-serif text-xl text-muted-foreground">The reading view is empty.</p>
         <p className="mt-2 max-w-sm text-sm leading-relaxed text-muted-foreground">
-          Start writing and this page will fill in as you go. The published version is sanitized
-          again by the API before it goes live.
+          Start writing and this page will fill in as you go.
         </p>
       </div>
     );

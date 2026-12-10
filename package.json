@@ -14,6 +14,7 @@
     "test": "turbo run test",
     "test:e2e": "playwright test",
     "test:smoke": "node scripts/smoke.mjs",
+    "test:queue": "node scripts/queue-timing.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "db:up": "docker compose up -d",

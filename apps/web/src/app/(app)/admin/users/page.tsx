@@ -11,6 +11,7 @@ import {
   errorHint,
   errorMessage,
   getUsers,
+  isAbortError,
   updateUserRole,
 } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
@@ -92,6 +93,7 @@ function UsersContent() {
       void queryClient.invalidateQueries({ queryKey: ['audit'] });
     },
     onError: (error) => {
+      if (isAbortError(error)) return;
       toast.error(errorMessage(error), { description: errorHint(error) });
     },
   });
@@ -105,6 +107,7 @@ function UsersContent() {
       void queryClient.invalidateQueries({ queryKey: ['audit'] });
     },
     onError: (error) => {
+      if (isAbortError(error)) return;
       toast.error(errorMessage(error), { description: errorHint(error) });
     },
   });
@@ -125,11 +128,11 @@ function UsersContent() {
         description="Change roles carefully. Administrators can review and publish; authors can write; readers can only engage with published notes."
       />
 
-      <div className="mb-5 flex items-start gap-3 rounded-sm border border-signal/35 bg-signal-soft/50 px-4 py-3 text-sm leading-relaxed">
+      <div className="mb-5 flex items-start gap-3 rounded-xl border border-signal/35 bg-signal-soft/50 px-4 py-3 text-sm leading-relaxed">
         <ShieldAlert className="mt-0.5 size-4 shrink-0 text-signal" aria-hidden="true" />
         <p>
           A workspace must keep at least one administrator. Removing or demoting the last one is
-          blocked by the API and reported here.
+          blocked and reported here.
         </p>
       </div>
 
@@ -209,7 +212,7 @@ function UsersContent() {
             description={
               hasFilters
                 ? 'Try a different name, email, or role. Clear the filters to see everyone.'
-                : 'Accounts appear here after registration. Seed accounts may already be present.'
+                : 'Accounts appear here after registration.'
             }
             className="my-6"
             action={

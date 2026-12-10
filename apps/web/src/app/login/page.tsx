@@ -87,8 +87,7 @@ function LoginContent() {
   return (
     <AuthShell
       title="Sign in to your desk."
-      description="Your drafts, queue, and reading history are waiting on the other side."
-      sideTitle="The desk remembers where you left off."
+      description="Sign in to get back to your notes."
       footer={
         <p>
           New here?{' '}

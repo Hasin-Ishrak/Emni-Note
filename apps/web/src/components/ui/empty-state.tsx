@@ -22,13 +22,13 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        'flex flex-col items-start justify-center rounded-md border border-dashed border-border bg-card/50',
-        compact ? 'gap-2 p-5' : 'gap-3 px-6 py-14 sm:px-10',
+        'flex flex-col items-start justify-center rounded-xl border border-dashed border-border bg-card/50 transition-all duration-200',
+        compact ? 'gap-2 p-5' : 'gap-3 px-6 py-14 shadow-[0_1px_2px_hsl(var(--foreground)/0.03)] sm:px-10',
         className,
       )}
     >
       {Icon && (
-        <span className="mb-1 inline-flex size-10 items-center justify-center rounded-sm border border-border bg-background text-brand">
+        <span className="mb-1 inline-flex size-10 items-center justify-center rounded-lg border border-border bg-background text-brand shadow-sm">
           <Icon className="size-4" aria-hidden="true" />
         </span>
       )}

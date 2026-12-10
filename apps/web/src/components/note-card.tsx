@@ -11,7 +11,7 @@ export function NoteCard({ note, index }: { note: NoteSummaryDto; index?: number
     <article className="group relative border-b border-border/80">
       <Link
         href={`/notes/${note.id}`}
-        className="grid gap-3 rounded-sm py-7 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background sm:grid-cols-[4.5rem_minmax(0,1fr)] sm:gap-6 lg:grid-cols-[6rem_minmax(0,1fr)]"
+        className="-mx-3 grid gap-3 rounded-xl px-3 py-7 transition-all duration-200 hover:bg-card/70 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:grid-cols-[4.5rem_minmax(0,1fr)] sm:gap-6 lg:grid-cols-[6rem_minmax(0,1fr)]"
         aria-label={`Read “${note.title}”`}
       >
         <div className="flex items-center gap-3 pt-1 sm:block">

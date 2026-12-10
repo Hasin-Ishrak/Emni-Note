@@ -19,7 +19,7 @@ export function SiteHeader() {
       <div className="mx-auto flex min-h-20 max-w-sheet items-center justify-between gap-4 px-5 py-3 lg:px-8">
         <Link
           href="/"
-          className="group flex items-baseline gap-2.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background"
+          className="group flex items-baseline gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background"
           aria-label="Emni notes desk, home"
         >
           <span className="font-serif text-[1.9rem] font-medium leading-none tracking-tightest">
@@ -37,7 +37,7 @@ export function SiteHeader() {
             href="/"
             aria-current={pathname === '/' ? 'page' : undefined}
             className={cn(
-              'hidden min-h-11 items-center rounded-sm px-3 text-sm text-muted-foreground transition-colors hover:text-foreground sm:inline-flex',
+              'hidden min-h-11 items-center rounded-lg px-3 text-sm text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground sm:inline-flex',
               pathname === '/' && 'text-foreground',
             )}
           >
@@ -46,7 +46,7 @@ export function SiteHeader() {
           {user && user.role !== 'VIEWER' && (
             <Link
               href={deskHref}
-              className="hidden min-h-11 items-center rounded-sm px-3 text-sm text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
+              className="hidden min-h-11 items-center rounded-lg px-3 text-sm text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground sm:inline-flex"
             >
               {user.role === 'ADMIN' ? 'Administration' : 'Your desk'}
             </Link>

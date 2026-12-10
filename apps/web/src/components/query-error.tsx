@@ -2,7 +2,7 @@
 
 import { AlertCircle, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { errorHint, errorMessage } from '@/lib/api';
+import { errorHint, errorMessage, isAbortError } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 interface QueryErrorProps {
@@ -13,6 +13,8 @@ interface QueryErrorProps {
 }
 
 export function QueryError({ error, onRetry, className, compact = false }: QueryErrorProps) {
+  if (isAbortError(error)) return null;
+
   const hint = errorHint(error);
   return (
     <div

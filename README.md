@@ -123,6 +123,7 @@ Notes:
 | Build | `pnpm build` | clean |
 | API integration (auth, cap, worker, review, SSE, cache, audit) | `pnpm test:smoke` | 33/33 checks |
 | Browser e2e | `pnpm test:e2e` | 2 passing (Playwright Chromium) |
+| Queue timing (API must be running) | `pnpm test:queue` | ~2.0 s to `PENDING_REVIEW` |
 
 `pnpm test:smoke` registers a throwaway author, runs the full lifecycle against the live API, and
 deletes the author at the end, so the demo data is never touched. It expects `pnpm dev` (or a
@@ -201,6 +202,23 @@ sequenceDiagram
   S-->>A: segmented bar releases slot
   Note over A,S: admin approves PENDING_REVIEW → PUBLISHED
 ```
+
+### Review flow
+
+The publish job ends at `PENDING_REVIEW`. An administrator approves or declines with an **optional**
+message; approving with an empty message is allowed and the author still sees the decision. Review
+messages are private to the author and admins.
+
+### Profile
+
+Every signed-in role has a **Profile** page (`/profile`): display name, phone, address, profession,
+bio, free-form details, timezone, and an optional new password. Email is read-only.
+
+### Audit log
+
+Admin-only, newest first, with plain-language actions ("Signed in", "Reviewed a note"). Severity,
+entity ids, message codes, and raw JSON are intentionally hidden. Housekeeping (retention pruning)
+runs on the server and is not written to the admin log.
 
 ### Notes cache policy
 

@@ -23,8 +23,8 @@ const instrument = Instrument_Sans({
 
 export const metadata: Metadata = {
   title: {
-    default: 'Emni — a notes desk',
-    template: '%s — Emni',
+    default: 'Emni, a notes desk',
+    template: '%s · Emni',
   },
   description:
     'Daily notes and long-form work, written at one desk and published with care. Read the feed, follow an author, or open your own desk.',
@@ -49,7 +49,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <AuthProvider>
               <a
                 href="#main"
-                className="fixed left-4 top-4 z-[100] -translate-y-24 rounded-sm bg-brand px-4 py-3 text-sm font-medium text-brand-foreground shadow-lift transition-transform focus:translate-y-0"
+                className="fixed left-4 top-4 z-[100] -translate-y-24 rounded-lg bg-brand px-4 py-3 text-sm font-medium text-brand-foreground shadow-lift transition-transform focus:translate-y-0"
               >
                 Skip to content
               </a>

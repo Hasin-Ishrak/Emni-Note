@@ -201,15 +201,11 @@ export class RecoverySchedulerService {
       .where(lt(auditLogs.createdAt, cutoff))
       .returning({ id: auditLogs.id });
 
-    await this.audit.recordSystem({
-      action: 'audit.pruned',
-      outcome: 'SUCCESS',
-      severity: 'INFO',
-      messageCode: 'AUDIT_PRUNED',
-      message: `Pruned ${deleted.length} audit log row(s)`,
-      entityType: 'audit_log',
-      metadata: { deleted: deleted.length, retentionDays: this.auditRetentionDays },
-    });
+    // Housekeeping is a server concern, not an admin-facing event.
+    this.logger.info(
+      { event: 'scheduler.audit_pruned', deleted: deleted.length, retentionDays: this.auditRetentionDays },
+      'Pruned expired audit rows',
+    );
   }
 
   private async latestJob(noteId: string) {

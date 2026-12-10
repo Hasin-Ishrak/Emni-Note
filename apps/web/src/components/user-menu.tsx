@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { ChevronDown, LayoutDashboard, LogOut, ShieldCheck, SunMoon } from 'lucide-react';
+import { ChevronDown, LayoutDashboard, LogOut, ShieldCheck, SunMoon, UserRound } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useAuth } from '@/lib/auth-context';
 import { errorMessage } from '@/lib/api';
@@ -79,10 +79,18 @@ export function UserMenu({ full = false }: { full?: boolean }) {
           <span className="block truncate font-normal text-muted-foreground">{user.email}</span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        {user.role !== 'VIEWER' && (
+          <DropdownMenuItem asChild>
+            <Link href="/dashboard">
+              <LayoutDashboard className="size-4 text-muted-foreground" aria-hidden="true" />
+              Your desk
+            </Link>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem asChild>
-          <Link href="/dashboard">
-            <LayoutDashboard className="size-4 text-muted-foreground" aria-hidden="true" />
-            Your desk
+          <Link href="/profile">
+            <UserRound className="size-4 text-muted-foreground" aria-hidden="true" />
+            Profile
           </Link>
         </DropdownMenuItem>
         {user.role === 'ADMIN' && (

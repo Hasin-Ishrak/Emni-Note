@@ -22,6 +22,7 @@ import {
   type ReviewNoteInput,
   type ShareChannel,
   type UpdateNoteInput,
+  type UpdateProfileInput,
 } from '@emni/shared';
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
@@ -71,7 +72,27 @@ export function isApiError(value: unknown): value is ApiError {
   return value instanceof ApiError;
 }
 
+export class AbortError extends Error {
+  constructor(message = 'The request was cancelled.') {
+    super(message);
+    this.name = 'AbortError';
+  }
+}
+
+export function isAbortError(value: unknown): boolean {
+  if (value instanceof AbortError) return true;
+  if (typeof DOMException !== 'undefined' && value instanceof DOMException) {
+    return value.name === 'AbortError';
+  }
+  return value instanceof Error && value.name === 'AbortError';
+}
+
+function toAbortError(value: unknown): AbortError {
+  return value instanceof AbortError ? value : new AbortError();
+}
+
 export function errorMessage(value: unknown): string {
+  if (isAbortError(value)) return 'The request was cancelled.';
   if (isApiError(value)) return value.userMessage;
   if (value instanceof Error && value.message) return value.message;
   return 'Something went wrong. Please try again.';
@@ -239,6 +260,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<A
   }
 
   let response: Response;
+  let payload: unknown;
   try {
     response = await fetch(`${API_BASE}${path}${buildQuery(options.query)}`, {
       method,
@@ -248,7 +270,9 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<A
       signal: options.signal,
       cache: 'no-store',
     });
-  } catch {
+    payload = await parseJson(response);
+  } catch (error) {
+    if (isAbortError(error)) throw toAbortError(error);
     throw new ApiError({
       status: 0,
       code: 'NETWORK_ERROR',
@@ -256,8 +280,6 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<A
       hint: 'Make sure the API is running.',
     });
   }
-
-  const payload = await parseJson(response);
 
   if (!response.ok) {
     if (response.status === 401 && !path.startsWith('/auth/') && !options.skipAuthRefresh) {
@@ -289,6 +311,13 @@ const emptyPage: PageInfo = { nextCursor: null, prevCursor: null, hasNext: false
 export async function getMe(signal?: AbortSignal): Promise<PublicUserDto> {
   const res = await request<PublicUserDto>('/auth/me', { signal });
   return res.data;
+}
+
+export async function updateMe(
+  input: UpdateProfileInput,
+): Promise<{ user: PublicUserDto; notice?: ApiNotice }> {
+  const res = await request<PublicUserDto>('/auth/me', { method: 'PATCH', body: input });
+  return { user: res.data, ...(res.notice ? { notice: res.notice } : {}) };
 }
 
 export async function loginRequest(input: LoginInput): Promise<void> {
@@ -581,20 +610,22 @@ function isHealthReady(value: unknown): value is HealthReadyDto {
  */
 export async function getHealthReady(signal?: AbortSignal): Promise<HealthReadyDto> {
   let response: Response;
+  let payload: unknown;
   try {
     response = await fetch(`${API_BASE}/health/ready`, {
       credentials: 'include',
       cache: 'no-store',
       signal,
     });
-  } catch {
+    payload = await parseJson(response);
+  } catch (error) {
+    if (isAbortError(error)) throw toAbortError(error);
     throw new ApiError({
       status: 0,
       code: 'NETWORK_ERROR',
       userMessage: 'Health check is unreachable.',
     });
   }
-  const payload = await parseJson(response);
   const data =
     typeof payload === 'object' && payload !== null && 'data' in payload
       ? (payload as { data: unknown }).data

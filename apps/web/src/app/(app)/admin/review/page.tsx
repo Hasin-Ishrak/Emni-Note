@@ -12,15 +12,18 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import {
-  reviewNoteSchema,
-  type ReviewDecision,
+import type {
+  NoteSummaryDto,
+  PageInfo,
+  ReviewDecision,
+  ReviewNoteInput,
 } from '@emni/shared';
 import {
   errorMessage,
   fieldErrorsFrom,
   getNote,
   getPendingReviews,
+  isAbortError,
   reviewNote,
 } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
@@ -45,6 +48,8 @@ import {
 } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 
+type PendingReviewPage = { items: NoteSummaryDto[]; pageInfo: PageInfo };
+
 function ReviewContent() {
   const pager = useCursorPager({ defaultLimit: 10 });
   const queryClient = useQueryClient();
@@ -65,6 +70,7 @@ function ReviewContent() {
   const items = pendingQuery.data?.items ?? [];
 
   useEffect(() => {
+    if (dialogOpen) return;
     if (items.length === 0) {
       setSelectedId(null);
       return;
@@ -72,7 +78,7 @@ function ReviewContent() {
     if (!selectedId || !items.some((item) => item.id === selectedId)) {
       setSelectedId(items[0].id);
     }
-  }, [items, selectedId]);
+  }, [items, selectedId, dialogOpen]);
 
   const detailQuery = useQuery({
     queryKey: queryKeys.note(selectedId ?? 'none'),
@@ -81,19 +87,43 @@ function ReviewContent() {
   });
 
   const reviewMutation = useMutation({
-    mutationFn: ({ noteId, input }: { noteId: string; input: { decision: ReviewDecision; message: string } }) =>
+    mutationFn: ({ noteId, input }: { noteId: string; input: ReviewNoteInput }) =>
       reviewNote(noteId, input),
+    onMutate: ({ noteId }) => {
+      // Drop the note from the list as soon as the decision starts, then let the
+      // mutation confirm it. The previous pages are kept for a clean rollback.
+      void queryClient.cancelQueries(
+        { queryKey: ['reviews'] },
+        { revert: false, silent: true },
+      );
+      const previous = queryClient.getQueriesData<PendingReviewPage>({
+        queryKey: ['reviews', 'pending'],
+      });
+      for (const [key, data] of previous) {
+        if (!data) continue;
+        queryClient.setQueryData<PendingReviewPage>(key, {
+          ...data,
+          items: data.items.filter((item) => item.id !== noteId),
+        });
+      }
+      setSelectedId(null);
+      return { previous, noteId };
+    },
     onSuccess: ({ notice }) => {
       toast.success(notice?.text ?? 'Review recorded.');
       setDialogOpen(false);
       setMessage('');
-      setSelectedId(null);
-      void queryClient.invalidateQueries({ queryKey: ['reviews'] });
-      void queryClient.invalidateQueries({ queryKey: ['notes'] });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.queue });
-      void queryClient.invalidateQueries({ queryKey: ['audit'] });
+      setMessageError(null);
+      setFormError(null);
     },
-    onError: (error) => {
+    onError: (error, _variables, context) => {
+      if (context?.previous) {
+        for (const [key, data] of context.previous) {
+          queryClient.setQueryData(key, data);
+        }
+      }
+      if (context?.noteId) setSelectedId(context.noteId);
+      if (isAbortError(error)) return;
       const fields = fieldErrorsFrom(error);
       if (fields) {
         setMessageError(fields.fieldErrors.message?.[0] ?? null);
@@ -101,6 +131,12 @@ function ReviewContent() {
       } else {
         toast.error(errorMessage(error));
       }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['reviews'] });
+      void queryClient.invalidateQueries({ queryKey: ['notes'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.queue });
+      void queryClient.invalidateQueries({ queryKey: ['audit'] });
     },
   });
 
@@ -113,15 +149,11 @@ function ReviewContent() {
   };
 
   const submitReview = () => {
-    if (!selectedId) return;
-    const parsed = reviewNoteSchema.safeParse({ decision, message });
-    if (!parsed.success) {
-      setMessageError(
-        parsed.error.flatten().fieldErrors.message?.[0] ?? 'Add a message for the author.',
-      );
-      return;
-    }
-    reviewMutation.mutate({ noteId: selectedId, input: parsed.data });
+    if (!selectedId || reviewMutation.isPending) return;
+    reviewMutation.mutate({
+      noteId: selectedId,
+      input: { decision, message: message.trim() },
+    });
   };
 
   const detail = detailQuery.data;
@@ -132,7 +164,7 @@ function ReviewContent() {
       <PageHeader
         label="Administration"
         title="Review."
-        description="Read each note in full. Approve it for the public shelf, or decline with a message the author will see exactly as written."
+        description="Read each note in full, then approve it for the public shelf or decline it. A message to the author is optional."
       />
 
       {pendingQuery.isError && !pendingQuery.data && (
@@ -166,12 +198,11 @@ function ReviewContent() {
       {!pendingQuery.isPending && !pendingQuery.isError && items.length > 0 && (
         <div className="grid gap-8 lg:grid-cols-[21rem_minmax(0,1fr)] lg:items-start">
           <section aria-label="Notes awaiting review" className="min-w-0">
-            <div className="flex items-center justify-between border-b border-border pb-2">
+            <div className="border-b border-border pb-2">
               <h2 className="text-xs font-medium text-muted-foreground">
-                Waiting · {items.length}
-                {pendingQuery.data?.pageInfo.hasNext ? '+' : ''}
+                Waiting ({items.length}
+                {pendingQuery.data?.pageInfo.hasNext ? '+' : ''})
               </h2>
-              <span className="text-2xs text-muted-foreground">Newest first</span>
             </div>
             <ul className="divide-y divide-border border-b border-border">
               {items.map((item) => {
@@ -309,9 +340,11 @@ function ReviewContent() {
                               {review.admin.name} · {formatDateTime(review.createdAt)}
                             </span>
                           </div>
-                          <p className="mt-1 leading-relaxed text-muted-foreground">
-                            {review.message}
-                          </p>
+                          {review.message && (
+                            <p className="mt-1 leading-relaxed text-muted-foreground">
+                              {review.message}
+                            </p>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -351,8 +384,8 @@ function ReviewContent() {
             </DialogTitle>
             <DialogDescription>
               {decision === 'APPROVED'
-                ? 'Approving publishes the note to the public shelf immediately.'
-                : 'Declining returns the note to the author, along with the message below.'}
+                ? 'Approving publishes the note to the public shelf immediately. You can add an optional message below.'
+                : 'Declining returns the note to the author. You can add an optional message below.'}
             </DialogDescription>
           </DialogHeader>
 
@@ -372,7 +405,7 @@ function ReviewContent() {
           )}
 
           <div className="space-y-2">
-            <Label htmlFor="review-message">Message to the author</Label>
+            <Label htmlFor="review-message">Message to the author (optional)</Label>
             <Textarea
               id="review-message"
               name="message"
@@ -380,6 +413,12 @@ function ReviewContent() {
               onChange={(event) => {
                 setMessage(event.target.value);
                 if (messageError) setMessageError(null);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  submitReview();
+                }
               }}
               maxLength={2000}
               rows={4}
@@ -394,16 +433,10 @@ function ReviewContent() {
               </p>
             ) : (
               <p id="review-message-hint" className="text-xs text-muted-foreground">
-                At least 5 characters. The author sees this exactly as written.
+                Leave this blank to send no message. Press Enter to confirm, Shift+Enter for a new
+                line.
               </p>
             )}
-          </div>
-
-          <div className="rounded-sm border-l-2 border-brand bg-muted/50 px-4 py-3">
-            <p className="text-2xs font-medium text-muted-foreground">The author will see</p>
-            <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed">
-              {message.trim() || 'Your message will appear here as you type.'}
-            </p>
           </div>
 
           <DialogFooter>
@@ -417,7 +450,7 @@ function ReviewContent() {
             <Button
               variant={decision === 'APPROVED' ? 'default' : 'destructive'}
               onClick={submitReview}
-              disabled={reviewMutation.isPending || message.trim().length < 5}
+              disabled={reviewMutation.isPending}
             >
               {reviewMutation.isPending && (
                 <Loader2 className="size-4 animate-spin" aria-hidden="true" />

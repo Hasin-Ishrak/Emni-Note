@@ -11,6 +11,7 @@ import {
   Menu,
   ScrollText,
   Shield,
+  UserRound,
   Users,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
@@ -134,10 +135,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const isAdminArea = pathname.startsWith('/admin');
+  const isProfileArea = pathname === '/profile' || pathname.startsWith('/profile/');
   const allowed = user
-    ? isAdminArea
-      ? user.role === 'ADMIN'
-      : user.role === 'AUTHOR' || user.role === 'ADMIN'
+    ? isProfileArea
+      ? true
+      : isAdminArea
+        ? user.role === 'ADMIN'
+        : user.role === 'AUTHOR' || user.role === 'ADMIN'
     : false;
 
   useEffect(() => {
@@ -155,9 +159,23 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   if (isLoading || !user || !allowed) return <ShellSkeleton />;
 
-  const writingItems: NavItem[] = [
-    { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, exact: true },
-    { href: '/dashboard/queue', label: 'Queue', icon: ListOrdered },
+  const canWrite = user.role === 'AUTHOR' || user.role === 'ADMIN';
+  const areaLabel =
+    user.role === 'ADMIN'
+      ? 'Administration'
+      : user.role === 'VIEWER'
+        ? 'Your account'
+        : 'Your writing desk';
+
+  const writingItems: NavItem[] = canWrite
+    ? [
+        { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, exact: true },
+        { href: '/dashboard/queue', label: 'Queue', icon: ListOrdered },
+      ]
+    : [];
+
+  const accountItems: NavItem[] = [
+    { href: '/profile', label: 'Profile', icon: UserRound, exact: true },
   ];
 
   const adminItems: NavItem[] = [
@@ -174,16 +192,32 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <p className="mt-4 flex items-center gap-1.5 text-2xs text-muted-foreground">
             {user.role === 'ADMIN' ? (
               <Shield className="size-3" aria-hidden="true" />
+            ) : user.role === 'VIEWER' ? (
+              <UserRound className="size-3" aria-hidden="true" />
             ) : (
               <BookOpen className="size-3" aria-hidden="true" />
             )}
-            {user.role === 'ADMIN' ? 'Administration' : 'Your writing desk'}
+            {areaLabel}
           </p>
         </div>
 
         <nav aria-label="Desk navigation" className="flex-1 overflow-y-auto px-3 pb-4 scroll-slim">
-          <p className="px-3 pb-2 text-2xs font-medium text-muted-foreground">Writing</p>
-          <NavList items={writingItems} pathname={pathname} />
+          {writingItems.length > 0 && (
+            <>
+              <p className="px-3 pb-2 text-2xs font-medium text-muted-foreground">Writing</p>
+              <NavList items={writingItems} pathname={pathname} />
+            </>
+          )}
+
+          <p
+            className={cn(
+              'px-3 pb-2 text-2xs font-medium text-muted-foreground',
+              writingItems.length > 0 && 'pt-6',
+            )}
+          >
+            Account
+          </p>
+          <NavList items={accountItems} pathname={pathname} />
 
           {user.role === 'ADMIN' && (
             <>
@@ -243,17 +277,36 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <SheetHeader className="px-5 pb-2 pt-6">
             <SheetTitle className="sr-only">Desk navigation</SheetTitle>
             <SheetDescription className="sr-only">
-              Move between your dashboard, queue, and administration.
+              Move between your account, dashboard, queue, and administration.
             </SheetDescription>
             <Brand />
             <p className="mt-3 text-2xs text-muted-foreground">
-              {user.role === 'ADMIN' ? 'Administration' : 'Your writing desk'}
+              {areaLabel}
             </p>
           </SheetHeader>
           <nav aria-label="Desk navigation" className="flex-1 px-3">
-            <p className="px-3 pb-2 pt-4 text-2xs font-medium text-muted-foreground">Writing</p>
+            {writingItems.length > 0 && (
+              <>
+                <p className="px-3 pb-2 pt-4 text-2xs font-medium text-muted-foreground">
+                  Writing
+                </p>
+                <NavList
+                  items={writingItems}
+                  pathname={pathname}
+                  onNavigate={() => setMobileOpen(false)}
+                />
+              </>
+            )}
+            <p
+              className={cn(
+                'px-3 pb-2 text-2xs font-medium text-muted-foreground',
+                writingItems.length > 0 ? 'pt-6' : 'pt-4',
+              )}
+            >
+              Account
+            </p>
             <NavList
-              items={writingItems}
+              items={accountItems}
               pathname={pathname}
               onNavigate={() => setMobileOpen(false)}
             />

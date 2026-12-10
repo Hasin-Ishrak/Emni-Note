@@ -43,6 +43,11 @@ export interface PublicUserDto {
   name: string;
   role: UserRole;
   timezone: string;
+  phone: string | null;
+  address: string | null;
+  bio: string | null;
+  profession: string | null;
+  details: string | null;
   createdAt: string;
 }
 

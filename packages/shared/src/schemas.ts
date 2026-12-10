@@ -36,6 +36,11 @@ export const updateProfileSchema = z
     name: z.string().trim().min(2).max(80).optional(),
     timezone: z.string().min(1).max(64).optional(),
     password: passwordSchema.optional(),
+    phone: z.string().trim().max(32, 'Phone number is too long').optional(),
+    address: z.string().trim().max(200, 'Address is too long').optional(),
+    bio: z.string().trim().max(500, 'Bio is too long').optional(),
+    profession: z.string().trim().max(120, 'Profession is too long').optional(),
+    details: z.string().trim().max(2000, 'Details are too long').optional(),
   })
   .refine((value) => Object.keys(value).length > 0, 'Provide at least one field to update');
 
@@ -68,11 +73,7 @@ export const reorderQueueSchema = z.object({
 
 export const reviewNoteSchema = z.object({
   decision: z.enum(REVIEW_DECISIONS),
-  message: z
-    .string()
-    .trim()
-    .min(5, 'Review message must be at least 5 characters')
-    .max(2000, 'Review message is too long'),
+  message: z.string().trim().max(2000, 'Review message is too long').optional().default(''),
 });
 
 export const createCommentSchema = z.object({

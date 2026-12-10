@@ -138,9 +138,12 @@ try {
 
   const review = await req(admin, 'POST', `/notes/${noteId}/review`, {
     decision: 'APPROVED',
-    message: 'Smoke test approval with a concrete message.',
   });
-  check('admin approves note', review.status === 201, `status ${review.status}`);
+  check(
+    'admin approves without a message',
+    review.status === 201,
+    `status ${review.status} ${JSON.stringify(review.body?.error ?? '').slice(0, 120)}`,
+  );
 
   const publicNote = await req(jar(), 'GET', `/notes/public/${noteId}`);
   check(
@@ -257,6 +260,34 @@ try {
 
   const roles = await req(author, 'GET', '/reviews/pending');
   check('author blocked from review queue', roles.status === 403, `status ${roles.status}`);
+
+  // Clear the cap fixtures so the decline fixture has queue capacity.
+  for (const id of capIds) {
+    await req(author, 'DELETE', `/notes/${id}`);
+  }
+
+  // Optional message on decline: the author still sees the decision with an empty body.
+  const declineNote = await req(author, 'POST', '/notes', {
+    title: `Decline smoke ${stamp}`,
+    content: '<p>Decline without a message.</p>',
+    category: 'LONG_TERM',
+  });
+  const declineId = declineNote.body?.data?.id;
+  if (declineId) created.push(declineId);
+  const declineQueued = await req(author, 'POST', `/notes/${declineId}/queue`);
+  check('decline fixture queued', declineQueued.status === 200, `status ${declineQueued.status}`);
+  await req(author, 'POST', '/queue/post-all');
+  await sleep(5000);
+  const declined = await req(admin, 'POST', `/notes/${declineId}/review`, {
+    decision: 'DECLINED',
+  });
+  check('admin declines without a message', declined.status === 201, `status ${declined.status}`);
+  const history = await req(author, 'GET', `/notes/${declineId}/reviews?limit=5`);
+  check(
+    'empty review message is stored and readable',
+    history.body?.data?.[0]?.decision === 'DECLINED' && history.body?.data?.[0]?.message === '',
+    JSON.stringify(history.body?.data?.[0] ?? null).slice(0, 100),
+  );
 } catch (error) {
   check('smoke script completed', false, String(error));
 } finally {

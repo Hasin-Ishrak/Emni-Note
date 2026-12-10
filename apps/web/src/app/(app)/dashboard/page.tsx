@@ -152,7 +152,7 @@ function DashboardContent() {
       <PageHeader
         label="Your desk"
         title="Everything you have written."
-        description="Drafts, queued notes, review, and published work — one list, newest first."
+        description="Drafts, queued notes, review, and published work, one list, newest first."
         actions={
           <>
             <Button asChild variant="outline">
@@ -294,7 +294,7 @@ function DashboardContent() {
             description={
               hasFilters
                 ? 'Try another status or category, or clear the filters to see everything.'
-                : 'Start with a daily note — a short observation is enough. You can save it as a draft and come back.'
+                : 'Start with a daily note. A short observation is enough, and you can save it as a draft and come back.'
             }
             className="my-6"
             action={

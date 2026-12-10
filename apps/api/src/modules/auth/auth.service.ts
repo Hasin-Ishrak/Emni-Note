@@ -221,12 +221,30 @@ export class AuthService {
   }
 
   async updateProfile(user: AuthenticatedUser, input: UpdateProfileInput): Promise<PublicUserDto> {
-    const updates: Partial<Pick<UserRow, 'name' | 'timezone' | 'passwordHash' | 'updatedAt'>> = {
+    const updates: Partial<
+      Pick<
+        UserRow,
+        | 'name'
+        | 'timezone'
+        | 'passwordHash'
+        | 'phone'
+        | 'address'
+        | 'bio'
+        | 'profession'
+        | 'details'
+        | 'updatedAt'
+      >
+    > = {
       updatedAt: new Date(),
     };
     if (input.name !== undefined) updates.name = input.name;
     if (input.timezone !== undefined) updates.timezone = input.timezone;
     if (input.password !== undefined) updates.passwordHash = await hash(input.password);
+    if (input.phone !== undefined) updates.phone = input.phone;
+    if (input.address !== undefined) updates.address = input.address;
+    if (input.bio !== undefined) updates.bio = input.bio;
+    if (input.profession !== undefined) updates.profession = input.profession;
+    if (input.details !== undefined) updates.details = input.details;
 
     const [row] = await this.database.db
       .update(users)

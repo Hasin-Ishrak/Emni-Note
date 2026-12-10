@@ -45,6 +45,11 @@ export const users = pgTable(
     name: text('name').notNull(),
     role: userRoleEnum('role').notNull().default('AUTHOR'),
     timezone: text('timezone').notNull().default('UTC'),
+    phone: text('phone'),
+    address: text('address'),
+    bio: text('bio'),
+    profession: text('profession'),
+    details: text('details'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -115,13 +120,10 @@ export const reviews = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'set null' }),
     decision: reviewDecisionEnum('decision').notNull(),
-    message: text('message').notNull(),
+    message: text('message').notNull().default(''),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [
-    index('reviews_note_idx').on(table.noteId, table.createdAt),
-    check('reviews_message_length', sql`char_length(${table.message}) >= 5`),
-  ],
+  (table) => [index('reviews_note_idx').on(table.noteId, table.createdAt)],
 );
 
 export const comments = pgTable(

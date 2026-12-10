@@ -19,6 +19,13 @@ Append-only. Short bullets for decisions, deviations, and anything the owner may
 - **Login throttling is 20 requests/minute per IP** (raised from 10 after repeated test runs exhausted the window). Account-level lockout is not implemented.
 - **Password minimum lowered to 4** at the owner's request so the demo password `1234` works for registration and profile changes. This is a deliberate deviation from the production standard; restore `min(8)` in `packages/shared/src/schemas.ts` before any real deployment.
 - **Demo credentials changed.** `admin@gmail.com` (renamed from `admin@emni.dev`, id preserved), `moderator@gmail.com` (extra ADMIN, since RBAC has no separate moderator role), `user@gmail.com` (renamed from `author@emni.dev`, id preserved), `viewer@emni.dev`. All use password `1234`. `pnpm db:seed` re-applies these values idempotently.
+- **Review messages are optional.** `reviews.message` defaults to `''`, the 5-character CHECK constraint was dropped, and both approve and decline accept an empty message. Authors still see the decision in the editor.
+- **Audit housekeeping is no longer an audit event.** The 30-day prune still runs, but `audit.pruned` rows are no longer written; the event goes to the server log instead. Existing rows are hidden by the UI.
+- **Profile fields added** to `users`: `phone`, `address`, `bio`, `profession`, `details` (all nullable), exposed through `GET/PATCH /auth/me`.
+- **`baseUrl` removed from `apps/api/tsconfig.json`.** It was unused and triggers the TypeScript 5.9 deprecation squiggle in VS Code.
+- **Dev server uses Turbopack** (`next dev --turbopack`) to cut the click-to-render delay. AbortErrors from cancelled queries are now swallowed instead of surfacing as "signal is aborted without reason".
+- **Visual refresh**: violet accent, rounded corners, hover lift and shadows; the auth page no longer carries an app-explainer panel.
+
 
 - **Theme toggle is a dropdown** (Light / Dark / System). Screenshots were taken in the default dark appearance.
 

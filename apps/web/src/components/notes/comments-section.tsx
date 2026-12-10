@@ -12,6 +12,7 @@ import {
   errorMessage,
   fieldErrorsFrom,
   getComments,
+  isAbortError,
 } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { formatCount, relativeTime } from '@/lib/format';
@@ -58,6 +59,7 @@ export function CommentsSection({
       void queryClient.invalidateQueries({ queryKey: ['notes'] });
     },
     onError: (mutationError) => {
+      if (isAbortError(mutationError)) return;
       const fields = fieldErrorsFrom(mutationError);
       const message = fields?.fieldErrors.body?.[0] ?? fields?.formErrors[0] ?? errorMessage(mutationError);
       setError(message);
@@ -73,12 +75,15 @@ export function CommentsSection({
       void queryClient.invalidateQueries({ queryKey: queryKeys.comments(noteId) });
       void queryClient.invalidateQueries({ queryKey: ['notes'] });
     },
-    onError: (mutationError) => toast.error(errorMessage(mutationError)),
+    onError: (mutationError) => {
+      if (isAbortError(mutationError)) return;
+      toast.error(errorMessage(mutationError));
+    },
   });
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!user) return;
+    if (!user || createMutation.isPending) return;
     const parsed = createCommentSchema.safeParse({ body });
     if (!parsed.success) {
       setError(parsed.error.flatten().fieldErrors.body?.[0] ?? 'Write a comment first.');
@@ -124,6 +129,12 @@ export function CommentsSection({
                 setBody(event.target.value);
                 if (error) setError(null);
               }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+              }}
               maxLength={2000}
               rows={3}
               placeholder="Add something useful, kind, or curious…"
@@ -142,7 +153,7 @@ export function CommentsSection({
               }
               role={error ? 'alert' : undefined}
             >
-              {error ?? `${body.length} / 2000 characters`}
+              {error ?? `${body.length} / 2000 characters. Enter to post, Shift+Enter for a new line.`}
             </p>
             <Button type="submit" size="sm" disabled={createMutation.isPending || !body.trim()}>
               {createMutation.isPending && (

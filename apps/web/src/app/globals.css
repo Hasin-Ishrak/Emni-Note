@@ -15,8 +15,8 @@
     --popover: 40 75% 97%;
     --popover-foreground: 36 10% 10%;
 
-    --primary: 175 70% 18%;
-    --primary-foreground: 42 45% 94%;
+    --primary: 264 42% 30%;
+    --primary-foreground: 270 45% 96%;
 
     --secondary: 39 34% 87%;
     --secondary-foreground: 36 10% 12%;
@@ -32,17 +32,17 @@
 
     --border: 36 28% 79%;
     --input: 36 24% 76%;
-    --ring: 175 70% 24%;
+    --ring: 264 55% 45%;
 
-    --brand: 175 70% 21%;
-    --brand-foreground: 42 45% 95%;
-    --brand-soft: 174 34% 89%;
+    --brand: 264 40% 32%;
+    --brand-foreground: 270 45% 96%;
+    --brand-soft: 265 40% 92%;
 
-    --signal: 32 63% 34%;
-    --signal-foreground: 40 60% 96%;
-    --signal-soft: 36 48% 88%;
+    --signal: 330 45% 34%;
+    --signal-foreground: 330 45% 96%;
+    --signal-soft: 330 45% 92%;
 
-    --radius: 0.3125rem;
+    --radius: 0.5rem;
   }
 
   .dark {
@@ -57,8 +57,8 @@
     --popover: 36 12% 11%;
     --popover-foreground: 41 35% 89%;
 
-    --primary: 167 33% 67%;
-    --primary-foreground: 173 52% 10%;
+    --primary: 264 45% 78%;
+    --primary-foreground: 264 40% 12%;
 
     --secondary: 36 15% 16%;
     --secondary-foreground: 41 28% 86%;
@@ -74,15 +74,15 @@
 
     --border: 38 17% 18%;
     --input: 38 17% 22%;
-    --ring: 167 33% 67%;
+    --ring: 264 55% 72%;
 
-    --brand: 167 37% 70%;
-    --brand-foreground: 173 52% 10%;
-    --brand-soft: 172 24% 15%;
+    --brand: 264 45% 78%;
+    --brand-foreground: 264 40% 12%;
+    --brand-soft: 264 25% 16%;
 
-    --signal: 38 65% 64%;
-    --signal-foreground: 34 40% 9%;
-    --signal-soft: 35 30% 16%;
+    --signal: 330 50% 72%;
+    --signal-foreground: 330 40% 10%;
+    --signal-soft: 330 25% 17%;
   }
 
   * {

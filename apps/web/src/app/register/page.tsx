@@ -98,8 +98,7 @@ function RegisterContent() {
   return (
     <AuthShell
       title="Open a desk."
-      description="Write daily notes and longer work, then watch them move through the queue and review."
-      sideTitle="Every good note starts as a rough sentence."
+      description="Create an account to start writing."
       footer={
         <p>
           Already have a desk?{' '}
@@ -221,7 +220,7 @@ function RegisterContent() {
             </p>
           ) : (
             <p id="register-password-hint" className="text-xs text-muted-foreground">
-              Use 4–128 characters. Longer is better.
+              Use 4 to 128 characters. Longer is better.
             </p>
           )}
         </div>

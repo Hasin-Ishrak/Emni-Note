@@ -40,6 +40,7 @@ export class PublishProcessor extends WorkerHost {
     const noteId =
       job.data?.noteId ?? (typeof job.id === 'string' && job.id.length > 0 ? job.id : undefined);
     if (!noteId) throw new AppError('JOB_FAILED', 'Publish job is missing a note id');
+    const jobStartedAt = Date.now();
 
     const [note] = await this.database.db
       .select()
@@ -67,9 +68,16 @@ export class PublishProcessor extends WorkerHost {
 
       await this.publishService.publish(note);
       await this.markCompleted(note, job);
+      const finalStatus = this.config.get<string>('AUTO_APPROVE') === 'true' ? 'PUBLISHED' : 'PENDING_REVIEW';
 
       this.logger.info(
-        { event: 'queue.job.completed', noteId: note.id, jobId: job.id },
+        {
+          event: 'queue.job.completed',
+          noteId: note.id,
+          jobId: job.id,
+          durationMs: Date.now() - jobStartedAt,
+          status: finalStatus,
+        },
         'Publish job completed',
       );
     } catch (error) {

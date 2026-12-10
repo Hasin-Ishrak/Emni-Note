@@ -23,8 +23,8 @@ const SheetContent = React.forwardRef<
       className={cn(
         'fixed inset-y-0 z-50 flex h-full w-[min(22rem,88vw)] flex-col gap-5 overflow-y-auto overscroll-contain border-border bg-popover p-6 text-popover-foreground shadow-lift transition ease-in-out data-[state=closed]:duration-200 data-[state=open]:duration-300',
         side === 'right'
-          ? 'right-0 border-l data-[state=open]:animate-in data-[state=open]:slide-in-from-right data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right'
-          : 'left-0 border-r data-[state=open]:animate-in data-[state=open]:slide-in-from-left data-[state=closed]:animate-out data-[state=closed]:slide-out-to-left',
+          ? 'right-0 rounded-l-2xl border-l data-[state=open]:animate-in data-[state=open]:slide-in-from-right data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right'
+          : 'left-0 rounded-r-2xl border-r data-[state=open]:animate-in data-[state=open]:slide-in-from-left data-[state=closed]:animate-out data-[state=closed]:slide-out-to-left',
         className,
       )}
       {...props}
@@ -32,7 +32,7 @@ const SheetContent = React.forwardRef<
       {children}
       {!hideClose && (
         <DialogPrimitive.Close
-          className="absolute right-3 top-3 inline-flex size-11 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="absolute right-3 top-3 inline-flex size-11 items-center justify-center rounded-lg text-muted-foreground transition-all duration-200 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label="Close panel"
         >
           <X className="size-4" aria-hidden="true" />

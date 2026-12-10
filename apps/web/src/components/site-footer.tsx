@@ -12,13 +12,13 @@ export function SiteFooter() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted-foreground">
-          <Link href="/" className="transition-colors hover:text-foreground">
+          <Link href="/" className="rounded-md px-0.5 transition-colors hover:text-foreground">
             Reading
           </Link>
-          <Link href="/login" className="transition-colors hover:text-foreground">
+          <Link href="/login" className="rounded-md px-0.5 transition-colors hover:text-foreground">
             Sign in
           </Link>
-          <Link href="/register" className="transition-colors hover:text-foreground">
+          <Link href="/register" className="rounded-md px-0.5 transition-colors hover:text-foreground">
             Open a desk
           </Link>
           <span className="tabular">{new Date().getFullYear()}</span>

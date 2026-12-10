@@ -130,7 +130,7 @@ export class ReviewsService {
             noteId,
             adminId: admin.id,
             decision: input.decision,
-            message: input.message,
+            message: input.message ?? '',
           })
           .returning();
         if (!review) throw new AppError('INTERNAL');
@@ -192,7 +192,7 @@ export class ReviewsService {
             noteId,
             title: outcome.note.title,
             decision: input.decision,
-            message: input.message,
+            message: input.message ?? '',
             at: now.toISOString(),
           },
         })

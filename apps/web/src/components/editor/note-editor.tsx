@@ -333,7 +333,9 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
               : 'Approved by an editor'}{' '}
             · {formatDateTime(latestReview.createdAt)}
           </p>
-          <p className="mt-1.5 text-sm leading-relaxed">{latestReview.message}</p>
+          <p className="mt-1.5 text-sm leading-relaxed">
+            {latestReview.message || 'No message was left.'}
+          </p>
         </div>
       )}
 
@@ -417,7 +419,7 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
           <div className="mt-6 flex flex-col gap-2 border-t border-border pt-4 text-2xs leading-relaxed text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
             <p className="flex items-center gap-1.5">
               <Sparkles className="size-3 text-brand" aria-hidden="true" />
-              The API sanitizes rich text on save and again on read. Links open in a new tab.
+              Formatting stays clean, and links open in a new tab.
             </p>
             <p>
               Queueing needs a free slot. You can see all ten on the{' '}
