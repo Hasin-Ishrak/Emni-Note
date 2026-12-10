@@ -57,7 +57,7 @@ Locked for the build. Any change must be reflected here and in the shared packag
 
 ## Audit actions
 
-`auth.register` · `auth.login` · `auth.login_failed` · `auth.logout` · `user.role_changed` · `user.deleted` · `note.created` · `note.updated` · `note.deleted` · `note.queued` · `note.dequeued` · `queue.reordered` · `queue.post_all` · `note.reviewed` · `comment.created` · `comment.deleted` · `note.liked` · `note.shared` · `queue.recovered` · `audit.pruned`
+`auth.register` · `auth.login` · `auth.login_failed` · `auth.logout` · `user.role_changed` · `user.deleted` · `user.profile_updated` · `note.created` · `note.updated` · `note.deleted` · `note.queued` · `note.dequeued` · `queue.reordered` · `queue.post_all` · `note.reviewed` · `note.published` · `note.auto_approved` · `note.publish_failed` · `comment.created` · `comment.deleted` · `note.liked` · `note.shared` · `queue.recovered` · `audit.pruned` · `http.error`
 
 ## SSE events
 

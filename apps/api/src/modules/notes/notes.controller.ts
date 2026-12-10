@@ -1,0 +1,101 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+import {
+  createNoteSchema,
+  idSchema,
+  listNotesQuerySchema,
+  listPublicNotesQuerySchema,
+  updateNoteSchema,
+  type CreateNoteInput,
+  type ListNotesQuery,
+  type ListPublicNotesQuery,
+  type NoteDto,
+  type NoteSummaryDto,
+  type PageInfo,
+  type UpdateNoteInput,
+} from '@emni/shared';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { Notice } from '../../common/decorators/notice.decorator';
+import { Public } from '../../common/decorators/public.decorator';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+import type { AuthenticatedUser } from '../../common/auth.types';
+import { NotesService, type PublicNoteDto } from './notes.service';
+
+@Controller('notes')
+export class NotesController {
+  constructor(private readonly notes: NotesService) {}
+
+  @Post()
+  @Roles('AUTHOR')
+  @Notice('NOTE_CREATED')
+  create(
+    @CurrentUser() author: AuthenticatedUser,
+    @Body(new ZodValidationPipe(createNoteSchema)) body: CreateNoteInput,
+  ): Promise<NoteDto> {
+    return this.notes.create(author, body);
+  }
+
+  @Get()
+  list(
+    @CurrentUser() author: AuthenticatedUser,
+    @Query(new ZodValidationPipe(listNotesQuerySchema)) query: ListNotesQuery,
+  ): Promise<{ items: NoteSummaryDto[]; pageInfo: PageInfo }> {
+    return this.notes.listMine(author, query);
+  }
+
+  @Public()
+  @Get('public')
+  listPublic(
+    @Query(new ZodValidationPipe(listPublicNotesQuerySchema)) query: ListPublicNotesQuery,
+  ): Promise<{ items: NoteSummaryDto[]; pageInfo: PageInfo }> {
+    return this.notes.listPublic(query);
+  }
+
+  @Public()
+  @Get('public/:id')
+  getPublic(
+    @Param('id', new ZodValidationPipe(idSchema)) id: string,
+    @CurrentUser() viewer: AuthenticatedUser | undefined,
+  ): Promise<PublicNoteDto> {
+    return this.notes.getPublic(id, viewer);
+  }
+
+  @Get(':id')
+  get(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ZodValidationPipe(idSchema)) id: string,
+  ): Promise<NoteDto> {
+    return this.notes.get(user, id);
+  }
+
+  @Patch(':id')
+  @Notice('NOTE_UPDATED')
+  update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ZodValidationPipe(idSchema)) id: string,
+    @Body(new ZodValidationPipe(updateNoteSchema)) body: UpdateNoteInput,
+  ): Promise<NoteDto> {
+    return this.notes.update(user, id, body);
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Notice('NOTE_DELETED')
+  async remove(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ZodValidationPipe(idSchema)) id: string,
+  ): Promise<void> {
+    await this.notes.remove(user, id);
+  }
+}

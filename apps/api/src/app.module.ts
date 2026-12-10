@@ -4,8 +4,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { BullModule } from '@nestjs/bullmq';
-import type { Logger } from 'pino';
-import { LOGGER, createLogger } from './common/logger';
+import { LoggerModule } from './common/logger.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
 import { AuthGuard } from './common/guards/auth.guard';
@@ -16,6 +15,18 @@ import { RedisModule } from './common/redis/redis.module';
 import { DatabaseModule } from './database/database.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { HealthModule } from './modules/health/health.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { UsersModule } from './modules/users/users.module';
+import { NotesModule } from './modules/notes/notes.module';
+import { ReviewsModule } from './modules/reviews/reviews.module';
+import { CommentsModule } from './modules/comments/comments.module';
+import { LikesModule } from './modules/likes/likes.module';
+import { SharesModule } from './modules/shares/shares.module';
+import { CacheModule } from './modules/cache/cache.module';
+import { EventsModule } from './modules/events/events.module';
+import { QueueModule } from './modules/queue/queue.module';
+import { PublishingModule } from './modules/publishing/publishing.module';
+import { SchedulerModule } from './modules/scheduler/scheduler.module';
 
 function redisConnection(url: string): {
   host: string;
@@ -39,6 +50,7 @@ function redisConnection(url: string): {
       cache: true,
       envFilePath: ['.env', '../../.env'],
     }),
+    LoggerModule,
     ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 240 }]),
     ScheduleModule.forRoot(),
     BullModule.forRootAsync({
@@ -53,17 +65,20 @@ function redisConnection(url: string): {
     TokenModule,
     AuditModule,
     HealthModule,
+    AuthModule,
+    UsersModule,
+    NotesModule,
+    ReviewsModule,
+    CommentsModule,
+    LikesModule,
+    SharesModule,
+    CacheModule,
+    EventsModule,
+    QueueModule,
+    PublishingModule,
+    SchedulerModule,
   ],
   providers: [
-    {
-      provide: LOGGER,
-      inject: [ConfigService],
-      useFactory: (config: ConfigService): Logger =>
-        createLogger({
-          level: config.get<string>('LOG_LEVEL') ?? 'info',
-          pretty: config.get<string>('LOG_PRETTY') !== 'false',
-        }),
-    },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },

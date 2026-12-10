@@ -12,3 +12,10 @@ Append-only. Short bullets for decisions, deviations, and anything the owner may
 - **`ui-ux-pro-max` was missing at kickoff**, then installed. Frontend agent uses `ui-ux-pro-max`, `frontend-design`, and `web-design-guidelines`.
 - **Architecture note.** Audit rows for admin mutations are written inside the same transaction as the mutation; system failures (jobs, Redis, auth) are written after the fact with `actorId = NULL`.
 - **Cache scope.** Only single DAILY note reads are cached. List endpoints always read Postgres, because keyset cursors make list cache keys unstable.
+- **Queue slots stay occupied while publishing.** The worker keeps `queuePosition` through `PUBLISHING` and clears it on completion, so the UI can keep the note in its slot until the job ends. The snapshot endpoint includes both `QUEUED` and `PUBLISHING` rows.
+- **Public review messages are not public.** `GET /notes/public/:id` returns `reviews: []`, and `GET /notes/:id/reviews` is author/admin only. A previous build leaked admin decline messages to anonymous readers; cached public notes were flushed.
+- **SSE snapshot can arrive in two frames.** Nest flushes a leading newline, so tests read until `event: snapshot` rather than assuming the first chunk contains it.
+- **Playwright Chromium is installed** (`pnpm exec playwright install chromium`) and `e2e/flow.spec.ts` passes 2/2: the full publish lifecycle plus the viewer RBAC redirect. The suite needs the API and web running; the config reuses existing servers on 3000/4000.
+- **Login throttling is 20 requests/minute per IP** (raised from 10 after repeated test runs exhausted the window). Account-level lockout is not implemented.
+- **Theme toggle is a dropdown** (Light / Dark / System). Screenshots were taken in the default dark appearance.
+

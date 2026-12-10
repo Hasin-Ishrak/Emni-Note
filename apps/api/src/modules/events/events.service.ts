@@ -1,0 +1,291 @@
+import {
+  Inject,
+  Injectable,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { SSE_EVENTS, redisKeys, type QueueSnapshotDto } from '@emni/shared';
+import type { MessageEvent } from '@nestjs/common';
+import type { Logger } from 'pino';
+import { Observable } from 'rxjs';
+import { AuthorEvent, EventBusPort } from '../../common/ports';
+import { LOGGER } from '../../common/logger';
+import { RedisService } from '../../common/redis/redis.module';
+import { DatabaseService } from '../../database/database.module';
+import type { AuthenticatedUser } from '../../common/auth.types';
+import { loadQueueSnapshot, resolveQueueCapacity } from '../queue/queue-snapshot';
+
+const EVENTS_LOG_TTL_SECONDS = 3_600;
+const EVENTS_LOG_MAX_LENGTH = 99;
+const HEARTBEAT_MS = 15_000;
+
+export interface SerializedEvent {
+  id: string;
+  event: string;
+  payload: Record<string, unknown>;
+  at: string;
+}
+
+type ChannelListener = (raw: string) => void;
+
+/**
+ * Redis-backed event bus + SSE fan-out. Author events are also appended to a
+ * capped replay log so a reconnecting EventSource can resume from Last-Event-ID.
+ */
+@Injectable()
+export class EventsService implements EventBusPort, OnModuleInit, OnModuleDestroy {
+  private readonly capacity: number;
+  private readonly listeners = new Map<string, Set<ChannelListener>>();
+  private lastEventTimestamp = 0;
+  private eventCounter = 0;
+
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly redis: RedisService,
+    config: ConfigService,
+    @Inject(LOGGER) private readonly logger: Logger,
+  ) {
+    this.capacity = resolveQueueCapacity(config);
+  }
+
+  onModuleInit(): void {
+    this.redis.subscriber.on('message', this.onRedisMessage);
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    this.redis.subscriber.off('message', this.onRedisMessage);
+    const channels = [...this.listeners.keys()];
+    this.listeners.clear();
+    if (channels.length > 0) {
+      await this.redis.subscriber.unsubscribe(...channels).catch(() => undefined);
+    }
+  }
+
+  async publishToAuthor(authorId: string, input: AuthorEvent): Promise<void> {
+    const envelope = this.envelope(input);
+    const raw = JSON.stringify(envelope);
+    const channel = redisKeys.authorChannel(authorId);
+    const logKey = this.logKey(authorId);
+
+    try {
+      await this.redis.client
+        .multi()
+        .lpush(logKey, raw)
+        .ltrim(logKey, 0, EVENTS_LOG_MAX_LENGTH)
+        .expire(logKey, EVENTS_LOG_TTL_SECONDS)
+        .publish(channel, raw)
+        .exec();
+    } catch (error) {
+      this.logger.error(
+        { event: 'redis.command.failed', op: 'events.publish', channel, err: this.describe(error) },
+        'Failed to publish author event',
+      );
+    }
+  }
+
+  async publishToAdmins(input: AuthorEvent): Promise<void> {
+    const raw = JSON.stringify(this.envelope(input));
+    try {
+      await this.redis.client.publish(redisKeys.adminChannel, raw);
+    } catch (error) {
+      this.logger.error(
+        {
+          event: 'redis.command.failed',
+          op: 'events.publish_admin',
+          channel: redisKeys.adminChannel,
+          err: this.describe(error),
+        },
+        'Failed to publish admin event',
+      );
+    }
+  }
+
+  stream(user: AuthenticatedUser, lastEventId?: string): Observable<MessageEvent> {
+    return new Observable<MessageEvent>((subscriber) => {
+      let closed = false;
+      let ready = false;
+      const buffered: SerializedEvent[] = [];
+      const seen = new Set<string>();
+
+      const channels =
+        user.role === 'ADMIN'
+          ? [redisKeys.authorChannel(user.id), redisKeys.adminChannel]
+          : [redisKeys.authorChannel(user.id)];
+
+      const deliver = (event: SerializedEvent): void => {
+        if (closed || seen.has(event.id)) return;
+        seen.add(event.id);
+        subscriber.next({ id: event.id, type: event.event, data: event.payload });
+      };
+
+      const onMessage: ChannelListener = (raw) => {
+        const event = this.parse(raw);
+        if (!event) return;
+        if (ready) deliver(event);
+        else buffered.push(event);
+      };
+
+      for (const channel of channels) this.subscribe(channel, onMessage);
+
+      const heartbeat = setInterval(() => {
+        if (closed) return;
+        subscriber.next({ type: 'heartbeat', data: { at: new Date().toISOString() } });
+      }, HEARTBEAT_MS);
+
+      void (async () => {
+        let snapshot: QueueSnapshotDto;
+        try {
+          snapshot = await loadQueueSnapshot(this.database, user.id, this.capacity);
+        } catch (error) {
+          this.logger.error(
+            { event: 'db.query.failed', op: 'events.snapshot', userId: user.id, err: this.describe(error) },
+            'Queue snapshot query failed for SSE stream',
+          );
+          snapshot = { slots: [], used: 0, capacity: this.capacity };
+        }
+        if (closed) return;
+
+        subscriber.next({
+          id: '1',
+          type: SSE_EVENTS.snapshot,
+          retry: 3000,
+          data: { ...snapshot, at: new Date().toISOString() },
+        });
+
+        const replay = await this.replay(user.id, lastEventId);
+        if (closed) return;
+        for (const event of replay) deliver(event);
+
+        ready = true;
+        for (const event of buffered.splice(0)) deliver(event);
+      })().catch((error: unknown) => {
+        if (closed) return;
+        this.logger.error(
+          { event: 'redis.command.failed', op: 'events.stream', userId: user.id, err: this.describe(error) },
+          'SSE stream setup failed',
+        );
+        subscriber.error(error);
+      });
+
+      return () => {
+        closed = true;
+        clearInterval(heartbeat);
+        for (const channel of channels) this.unsubscribe(channel, onMessage);
+      };
+    });
+  }
+
+  private subscribe(channel: string, listener: ChannelListener): void {
+    let set = this.listeners.get(channel);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(channel, set);
+      void this.redis.subscriber.subscribe(channel).catch((error: unknown) => {
+        this.logger.error(
+          { event: 'redis.command.failed', op: 'events.subscribe', channel, err: this.describe(error) },
+          'Failed to subscribe to SSE channel',
+        );
+      });
+    }
+    set.add(listener);
+  }
+
+  private unsubscribe(channel: string, listener: ChannelListener): void {
+    const set = this.listeners.get(channel);
+    if (!set) return;
+    set.delete(listener);
+    if (set.size > 0) return;
+    this.listeners.delete(channel);
+    void this.redis.subscriber.unsubscribe(channel).catch((error: unknown) => {
+      this.logger.error(
+        { event: 'redis.command.failed', op: 'events.unsubscribe', channel, err: this.describe(error) },
+        'Failed to unsubscribe from SSE channel',
+      );
+    });
+  }
+
+  private onRedisMessage = (channel: string, message: string): void => {
+    const set = this.listeners.get(channel);
+    if (!set) return;
+    for (const listener of set) {
+      try {
+        listener(message);
+      } catch (error) {
+        this.logger.error(
+          { event: 'redis.command.failed', op: 'events.dispatch', channel, err: this.describe(error) },
+          'SSE listener failed',
+        );
+      }
+    }
+  };
+
+  private async replay(authorId: string, lastEventId?: string): Promise<SerializedEvent[]> {
+    if (!lastEventId) return [];
+    try {
+      const raw = await this.redis.client.lrange(this.logKey(authorId), 0, EVENTS_LOG_MAX_LENGTH);
+      return raw
+        .map((entry) => this.parse(entry))
+        .filter((event): event is SerializedEvent => event !== null)
+        .sort((left, right) => left.id.localeCompare(right.id))
+        .filter((event) => event.id > lastEventId);
+    } catch (error) {
+      this.logger.error(
+        { event: 'redis.command.failed', op: 'events.replay', authorId, err: this.describe(error) },
+        'Failed to read SSE replay log',
+      );
+      return [];
+    }
+  }
+
+  private parse(raw: string): SerializedEvent | null {
+    try {
+      const parsed = JSON.parse(raw) as Partial<SerializedEvent>;
+      if (
+        typeof parsed.id !== 'string' ||
+        typeof parsed.event !== 'string' ||
+        typeof parsed.payload !== 'object' ||
+        parsed.payload === null
+      ) {
+        return null;
+      }
+      return {
+        id: parsed.id,
+        event: parsed.event,
+        payload: parsed.payload as Record<string, unknown>,
+        at: typeof parsed.at === 'string' ? parsed.at : new Date().toISOString(),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private envelope(input: AuthorEvent): SerializedEvent {
+    return {
+      id: this.nextEventId(),
+      event: input.event,
+      payload: input.payload,
+      at: new Date().toISOString(),
+    };
+  }
+
+  /** Fixed-width ids so lexicographic order matches time order across reconnects. */
+  private nextEventId(): string {
+    const now = Date.now();
+    if (now === this.lastEventTimestamp) {
+      this.eventCounter += 1;
+    } else {
+      this.lastEventTimestamp = now;
+      this.eventCounter = 0;
+    }
+    return `${now.toString().padStart(13, '0')}-${this.eventCounter.toString().padStart(5, '0')}`;
+  }
+
+  private logKey(authorId: string): string {
+    return `emni:events:log:${authorId}`;
+  }
+
+  private describe(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+  }
+}

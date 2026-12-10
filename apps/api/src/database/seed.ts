@@ -1,6 +1,6 @@
 import { config } from 'dotenv';
 import { hash } from '@node-rs/argon2';
-import { and, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema';

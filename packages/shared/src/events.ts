@@ -1,5 +1,6 @@
 import type { NoteStatus, ReviewDecision, UserRole } from './enums';
 import type { PageInfo } from './pagination';
+import type { ApiNotice } from './messages';
 
 export interface QueueSlotDto {
   position: number;
@@ -100,11 +101,9 @@ export interface AuditLogDto {
   createdAt: string;
 }
 
-export interface PageMeta extends PageInfo {}
-
 export interface ApiSuccess<T> {
   data: T;
-  notice?: { code: string; tone: 'success' | 'info'; text: string };
+  notice?: ApiNotice;
   pageInfo?: PageInfo;
 }
 

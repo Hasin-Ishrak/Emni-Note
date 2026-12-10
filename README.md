@@ -57,6 +57,21 @@ Open http://localhost:3000. The API lives at http://localhost:4000/api/v1, readi
 
 Change `DATABASE_URL` / `REDIS_URL` in `.env` if you free the default ports.
 
+## Verification
+
+| Check | Command | Current result |
+| --- | --- | --- |
+| Unit tests (shared catalog, cursor, sanitizer, cache TTL) | `pnpm test` | 14 passing |
+| Typecheck (all workspaces) | `pnpm typecheck` | clean |
+| Lint | `pnpm lint` | clean |
+| Build | `pnpm build` | clean |
+| API integration (auth, cap, worker, review, SSE, cache, audit) | `pnpm test:smoke` | 33/33 checks |
+| Browser e2e | `pnpm test:e2e` | 2 passing (Playwright Chromium) |
+
+`pnpm test:smoke` registers a throwaway author, runs the full lifecycle against the live API, and
+deletes the author at the end, so the demo data is never touched. It expects `pnpm dev` (or a
+production API) to be running.
+
 ## Scripts
 
 | Command | What it does |

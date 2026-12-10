@@ -1,4 +1,4 @@
-import { Injectable, Module, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Global, Injectable, Module, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
@@ -42,6 +42,7 @@ export class DatabaseService implements OnModuleDestroy {
   }
 }
 
+@Global()
 @Module({
   providers: [DatabaseService],
   exports: [DatabaseService],

@@ -1,0 +1,436 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+
+    --background: 41 42% 93%;
+    --foreground: 36 10% 10%;
+
+    --card: 42 62% 96%;
+    --card-foreground: 36 10% 10%;
+
+    --popover: 40 75% 97%;
+    --popover-foreground: 36 10% 10%;
+
+    --primary: 175 70% 18%;
+    --primary-foreground: 42 45% 94%;
+
+    --secondary: 39 34% 87%;
+    --secondary-foreground: 36 10% 12%;
+
+    --muted: 39 34% 87%;
+    --muted-foreground: 36 12% 33%;
+
+    --accent: 39 38% 89%;
+    --accent-foreground: 36 12% 14%;
+
+    --destructive: 4 65% 38%;
+    --destructive-foreground: 42 45% 96%;
+
+    --border: 36 28% 79%;
+    --input: 36 24% 76%;
+    --ring: 175 70% 24%;
+
+    --brand: 175 70% 21%;
+    --brand-foreground: 42 45% 95%;
+    --brand-soft: 174 34% 89%;
+
+    --signal: 32 63% 34%;
+    --signal-foreground: 40 60% 96%;
+    --signal-soft: 36 48% 88%;
+
+    --radius: 0.3125rem;
+  }
+
+  .dark {
+    color-scheme: dark;
+
+    --background: 40 9% 7%;
+    --foreground: 41 35% 89%;
+
+    --card: 36 10% 10%;
+    --card-foreground: 41 35% 89%;
+
+    --popover: 36 12% 11%;
+    --popover-foreground: 41 35% 89%;
+
+    --primary: 167 33% 67%;
+    --primary-foreground: 173 52% 10%;
+
+    --secondary: 36 15% 16%;
+    --secondary-foreground: 41 28% 86%;
+
+    --muted: 36 15% 13%;
+    --muted-foreground: 38 17% 65%;
+
+    --accent: 36 15% 16%;
+    --accent-foreground: 41 35% 89%;
+
+    --destructive: 6 66% 65%;
+    --destructive-foreground: 10 40% 8%;
+
+    --border: 38 17% 18%;
+    --input: 38 17% 22%;
+    --ring: 167 33% 67%;
+
+    --brand: 167 37% 70%;
+    --brand-foreground: 173 52% 10%;
+    --brand-soft: 172 24% 15%;
+
+    --signal: 38 65% 64%;
+    --signal-foreground: 34 40% 9%;
+    --signal-soft: 35 30% 16%;
+  }
+
+  * {
+    border-color: hsl(var(--border));
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: hsl(var(--background));
+    color: hsl(var(--foreground));
+    font-family: var(--font-instrument), ui-sans-serif, system-ui, sans-serif;
+    font-synthesis-weight: none;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    min-height: 100dvh;
+  }
+
+  ::selection {
+    background: hsl(var(--brand) / 0.22);
+    color: hsl(var(--foreground));
+  }
+
+  :where(a, button, input, textarea, select, summary, [tabindex]):focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+
+  :where(button, [role='button'], a) {
+    -webkit-tap-highlight-color: hsl(var(--brand) / 0.14);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  input,
+  textarea,
+  select,
+  button {
+    font: inherit;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  .paper-grain {
+    background-image:
+      radial-gradient(hsl(var(--foreground) / 0.035) 0.5px, transparent 0.5px),
+      radial-gradient(hsl(var(--foreground) / 0.025) 0.5px, transparent 0.5px);
+    background-size: 14px 14px, 22px 22px;
+    background-position: 0 0, 7px 11px;
+  }
+
+  .rule-label {
+    font-family: var(--font-instrument), ui-sans-serif, system-ui, sans-serif;
+    font-size: 0.75rem;
+    line-height: 1.25;
+    letter-spacing: 0.06em;
+    color: hsl(var(--muted-foreground));
+  }
+
+  .display {
+    font-family: var(--font-newsreader), Iowan Old Style, Georgia, serif;
+    font-weight: 500;
+    letter-spacing: -0.035em;
+    line-height: 0.98;
+  }
+
+  .serif-italic {
+    font-family: var(--font-newsreader), Iowan Old Style, Georgia, serif;
+    font-style: italic;
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .scroll-slim {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--border)) transparent;
+  }
+
+  .scroll-slim::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .scroll-slim::-webkit-scrollbar-thumb {
+    background: hsl(var(--border));
+    border-radius: 999px;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  .text-pretty {
+    text-wrap: pretty;
+  }
+
+  .hairline {
+    box-shadow: inset 0 -1px 0 0 hsl(var(--border));
+  }
+
+  .shimmer-track {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .shimmer-track::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    width: 42%;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      hsl(var(--brand) / 0.18),
+      transparent
+    );
+    animation: shimmer 1.7s ease-in-out infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .shimmer-track::after {
+      display: none;
+    }
+  }
+}
+
+/* Reading view for sanitized rich-text HTML from the API. */
+.prose-note {
+  font-family: var(--font-newsreader), Iowan Old Style, Georgia, serif;
+  font-size: 1.1875rem;
+  line-height: 1.78;
+  color: hsl(var(--foreground));
+  overflow-wrap: anywhere;
+}
+
+.prose-note > * + * {
+  margin-top: 1.35em;
+}
+
+.prose-note p {
+  margin: 0;
+}
+
+.prose-note h1,
+.prose-note h2,
+.prose-note h3,
+.prose-note h4 {
+  font-family: var(--font-newsreader), Iowan Old Style, Georgia, serif;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.14;
+  margin-top: 1.7em;
+  margin-bottom: 0.55em;
+  scroll-margin-top: 6rem;
+}
+
+.prose-note h1 {
+  font-size: 2.1em;
+}
+
+.prose-note h2 {
+  font-size: 1.6em;
+}
+
+.prose-note h3 {
+  font-size: 1.3em;
+}
+
+.prose-note h4 {
+  font-size: 1.1em;
+}
+
+.prose-note a {
+  color: hsl(var(--brand));
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.16em;
+  text-decoration-color: hsl(var(--brand) / 0.45);
+}
+
+.prose-note a:hover {
+  text-decoration-color: hsl(var(--brand));
+}
+
+.prose-note strong {
+  font-weight: 600;
+}
+
+.prose-note em {
+  font-style: italic;
+}
+
+.prose-note ul,
+.prose-note ol {
+  padding-left: 1.35em;
+}
+
+.prose-note ul {
+  list-style: disc;
+}
+
+.prose-note ol {
+  list-style: decimal;
+}
+
+.prose-note li + li {
+  margin-top: 0.35em;
+}
+
+.prose-note li::marker {
+  color: hsl(var(--brand));
+}
+
+.prose-note blockquote {
+  margin: 1.8em 0;
+  border-left: 2px solid hsl(var(--brand));
+  padding: 0.1em 0 0.1em 1.4em;
+  font-size: 1.12em;
+  font-style: italic;
+  color: hsl(var(--foreground) / 0.86);
+}
+
+.prose-note blockquote p + p {
+  margin-top: 0.8em;
+}
+
+.prose-note code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.83em;
+  background: hsl(var(--muted));
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.2rem;
+  padding: 0.12em 0.34em;
+}
+
+.prose-note pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82em;
+  line-height: 1.65;
+  background: hsl(var(--muted));
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  padding: 1.1rem 1.25rem;
+  overflow-x: auto;
+  margin: 1.8em 0;
+}
+
+.prose-note pre code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+}
+
+.prose-note hr {
+  border: 0;
+  height: 1px;
+  background: hsl(var(--border));
+  margin: 2.4em 0;
+}
+
+.prose-note img {
+  max-width: 100%;
+  height: auto;
+  border: 1px solid hsl(var(--border));
+}
+
+.prose-note table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-instrument), ui-sans-serif, system-ui, sans-serif;
+  font-size: 0.86em;
+}
+
+.prose-note th,
+.prose-note td {
+  border: 1px solid hsl(var(--border));
+  padding: 0.5rem 0.7rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.prose-note th {
+  background: hsl(var(--muted));
+  font-weight: 600;
+}
+
+.prose-note mark {
+  background: hsl(var(--signal-soft));
+  color: hsl(var(--foreground));
+  padding: 0.1em 0.15em;
+}
+
+.prose-note .is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: hsl(var(--muted-foreground));
+  pointer-events: none;
+  height: 0;
+}
+
+/* Tiptap editing surface */
+.ProseMirror {
+  min-height: 26rem;
+  outline: none;
+}
+
+.ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: hsl(var(--muted-foreground));
+  pointer-events: none;
+  height: 0;
+}
+
+.ProseMirror-selectednode {
+  outline: 2px solid hsl(var(--brand));
+  outline-offset: 2px;
+}

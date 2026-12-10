@@ -49,7 +49,12 @@ export const AUDIT_ACTIONS = [
   'comment.deleted',
   'note.liked',
   'note.shared',
+  'note.published',
+  'note.auto_approved',
+  'note.publish_failed',
+  'user.profile_updated',
   'queue.recovered',
   'audit.pruned',
+  'http.error',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
