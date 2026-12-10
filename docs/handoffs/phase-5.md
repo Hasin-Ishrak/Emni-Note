@@ -29,7 +29,8 @@ data, unit tests, API smoke suite, and Playwright e2e.
 
 ## Demo accounts
 
-`author@emni.dev` / `admin@emni.dev` / `viewer@emni.dev`, password `Password123!`.
+`admin@gmail.com` / `moderator@gmail.com` (ADMIN), `user@gmail.com` (AUTHOR),
+`viewer@emni.dev` (VIEWER) — all with password `1234`.
 Queue starts with two drafts; several notes wait in review.
 
 ## Open items

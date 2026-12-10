@@ -17,5 +17,8 @@ Append-only. Short bullets for decisions, deviations, and anything the owner may
 - **SSE snapshot can arrive in two frames.** Nest flushes a leading newline, so tests read until `event: snapshot` rather than assuming the first chunk contains it.
 - **Playwright Chromium is installed** (`pnpm exec playwright install chromium`) and `e2e/flow.spec.ts` passes 2/2: the full publish lifecycle plus the viewer RBAC redirect. The suite needs the API and web running; the config reuses existing servers on 3000/4000.
 - **Login throttling is 20 requests/minute per IP** (raised from 10 after repeated test runs exhausted the window). Account-level lockout is not implemented.
+- **Password minimum lowered to 4** at the owner's request so the demo password `1234` works for registration and profile changes. This is a deliberate deviation from the production standard; restore `min(8)` in `packages/shared/src/schemas.ts` before any real deployment.
+- **Demo credentials changed.** `admin@gmail.com` (renamed from `admin@emni.dev`, id preserved), `moderator@gmail.com` (extra ADMIN, since RBAC has no separate moderator role), `user@gmail.com` (renamed from `author@emni.dev`, id preserved), `viewer@emni.dev`. All use password `1234`. `pnpm db:seed` re-applies these values idempotently.
+
 - **Theme toggle is a dropdown** (Light / Dark / System). Screenshots were taken in the default dark appearance.
 

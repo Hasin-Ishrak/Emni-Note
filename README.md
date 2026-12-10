@@ -40,11 +40,18 @@ Open http://localhost:3000. The API lives at http://localhost:4000/api/v1, readi
 
 ### Demo accounts
 
-| Role | Email | Password |
-| --- | --- | --- |
-| AUTHOR | `author@emni.dev` | `Password123!` |
-| ADMIN | `admin@emni.dev` | `Password123!` |
-| VIEWER | `viewer@emni.dev` | `Password123!` |
+All demo accounts use the password `1234` (the password minimum was lowered to 4 at the owner's
+request; raise it before any real deployment).
+
+| Role | Email | Password | Notes |
+| --- | --- | --- | --- |
+| ADMIN | `admin@gmail.com` | `1234` | renamed from `admin@emni.dev`, history kept |
+| ADMIN | `moderator@gmail.com` | `1234` | moderator account; RBAC has three roles, so it carries ADMIN rights |
+| AUTHOR | `user@gmail.com` | `1234` | renamed from `author@emni.dev`, owns the demo notes |
+| VIEWER | `viewer@emni.dev` | `1234` | read, comment, like, share |
+
+Re-running `pnpm db:seed` resets these four demo passwords back to `1234` and renames legacy
+addresses if they still exist.
 
 ## Ports
 
@@ -56,6 +63,55 @@ Open http://localhost:3000. The API lives at http://localhost:4000/api/v1, readi
 | Web | `3000` | |
 
 Change `DATABASE_URL` / `REDIS_URL` in `.env` if you free the default ports.
+
+## Run it in VS Code
+
+Prerequisites: **Node 22+**, **pnpm 10+**, **Docker Desktop** running, **VS Code**.
+
+1. `File → Open Folder…` and open this folder (`D:\demo\Emni Blog`).
+2. Open the integrated terminal with `` Ctrl+` `` (PowerShell is fine).
+3. Run, once per checkout:
+
+```powershell
+pnpm install
+Copy-Item .env.example .env   # skip if .env already exists
+pnpm db:up                    # Postgres on 5433, Redis on 6380
+pnpm db:migrate
+pnpm db:seed
+```
+
+4. Start both apps:
+
+```powershell
+pnpm dev
+```
+
+5. Open **http://localhost:3000**. The API is on **http://localhost:4000/api/v1**, readiness on
+   `/api/v1/health/ready`. `Ctrl+C` stops both watchers; `pnpm db:down` stops the containers.
+
+Useful variations:
+
+| Goal | Command |
+| --- | --- |
+| API only | `pnpm --filter @emni/api dev` |
+| Web only | `pnpm --filter @emni/web dev` |
+| Re-apply schema | `pnpm db:migrate` |
+| Reset demo credentials (and re-seed notes if empty) | `pnpm db:seed` |
+| Unit tests | `pnpm test` |
+| API integration suite (API must be running) | `pnpm test:smoke` |
+| Browser e2e (API + web must be running) | `pnpm test:e2e` |
+| Fresh database (destroys data) | `docker compose down -v; pnpm db:up; pnpm db:migrate; pnpm db:seed` |
+
+Recommended VS Code extensions: **ESLint**, **Prettier**, **Tailwind CSS IntelliSense**.
+
+Notes:
+
+- `.env` is gitignored and already contains the local database password and JWT secrets. Never commit it.
+- Turbo builds `packages/shared` before the API and web start, so there is no separate build step.
+- If `pnpm dev` reports `EADDRINUSE`, another dev server is already running on 3000 or 4000; stop it or
+  use the single-app commands above.
+- Compose deliberately publishes Postgres on **5433** and Redis on **6380** because 5432/6379 are used
+  by other projects on this machine.
 
 ## Verification
 

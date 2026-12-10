@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+﻿import { expect, test } from '@playwright/test';
 
 const API = process.env.SMOKE_API_URL ?? 'http://localhost:4000/api/v1';
 
@@ -52,7 +52,7 @@ test.describe('publish lifecycle', () => {
     await expect(page.getByText(/1 of 1 released this session/)).toBeVisible();
 
     // Admin approves through the API, then the public page must show the note.
-    await apiLogin(request, 'admin@emni.dev', 'Password123!');
+    await apiLogin(request, 'admin@gmail.com', '1234');
     const csrf = await request.get(`${API}/auth/csrf`);
     const csrfToken = (await csrf.json()).data.csrfToken as string;
 
@@ -95,7 +95,7 @@ test.describe('rbac', () => {
     const viewerId = (await register.json()).data.id as string;
 
     // Registration always creates an AUTHOR; an admin promotes this account to VIEWER.
-    await apiLogin(request, 'admin@emni.dev', 'Password123!');
+    await apiLogin(request, 'admin@gmail.com', '1234');
     const csrfResponse = await request.get(`${API}/auth/csrf`);
     const csrfToken = (await csrfResponse.json()).data.csrfToken as string;
     const roleChange = await request.patch(`${API}/users/${viewerId}/role`, {

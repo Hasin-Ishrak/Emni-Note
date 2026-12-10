@@ -198,7 +198,7 @@ function RegisterContent() {
               aria-describedby={
                 errors.password ? 'register-password-error' : 'register-password-hint'
               }
-              placeholder="At least 8 characters…"
+              placeholder="At least 4 characters…"
               className="pr-12"
               disabled={submitting || isLoading}
             />
@@ -221,7 +221,7 @@ function RegisterContent() {
             </p>
           ) : (
             <p id="register-password-hint" className="text-xs text-muted-foreground">
-              Use 8–128 characters. Longer is better.
+              Use 4–128 characters. Longer is better.
             </p>
           )}
         </div>

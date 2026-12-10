@@ -10,12 +10,43 @@ config();
 
 const { users, notes, reviews, comments, likes, shares } = schema;
 
-const DEMO_PASSWORD = 'Password123!';
+const DEMO_PASSWORD = '1234';
 
-const DEMO_USERS = [
-  { email: 'author@emni.dev', name: 'Mira Author', role: 'AUTHOR' as const, timezone: 'Asia/Kolkata' },
-  { email: 'admin@emni.dev', name: 'Ravi Admin', role: 'ADMIN' as const, timezone: 'Asia/Kolkata' },
-  { email: 'viewer@emni.dev', name: 'Sam Viewer', role: 'VIEWER' as const, timezone: 'Europe/London' },
+interface DemoUser {
+  email: string;
+  legacyEmail?: string;
+  name: string;
+  role: 'AUTHOR' | 'VIEWER' | 'ADMIN';
+  timezone: string;
+}
+
+const DEMO_USERS: DemoUser[] = [
+  {
+    email: 'admin@gmail.com',
+    legacyEmail: 'admin@emni.dev',
+    name: 'Ravi Admin',
+    role: 'ADMIN',
+    timezone: 'Asia/Kolkata',
+  },
+  {
+    email: 'moderator@gmail.com',
+    name: 'Mina Moderator',
+    role: 'ADMIN',
+    timezone: 'Asia/Kolkata',
+  },
+  {
+    email: 'user@gmail.com',
+    legacyEmail: 'author@emni.dev',
+    name: 'Mira Author',
+    role: 'AUTHOR',
+    timezone: 'Asia/Kolkata',
+  },
+  {
+    email: 'viewer@emni.dev',
+    name: 'Sam Viewer',
+    role: 'VIEWER',
+    timezone: 'Europe/London',
+  },
 ];
 
 function daysAgo(days: number, hour = 9): Date {
@@ -35,26 +66,48 @@ async function main(): Promise<void> {
 
   const ids: Record<string, string> = {};
   for (const demo of DEMO_USERS) {
-    const [row] = await db
-      .insert(users)
-      .values({ ...demo, passwordHash })
-      .onConflictDoNothing({ target: users.email })
-      .returning({ id: users.id });
-
-    if (row) {
-      ids[demo.email] = row.id;
-    } else {
-      const [existing] = await db
+    // Move a legacy demo email to its new address without losing the user id:
+    // notes, reviews, comments, likes, and audit rows all reference the id.
+    if (demo.legacyEmail) {
+      const [alreadyAtNew] = await db
         .select({ id: users.id })
         .from(users)
         .where(eq(users.email, demo.email))
         .limit(1);
-      if (existing) ids[demo.email] = existing.id;
+      if (!alreadyAtNew) {
+        await db
+          .update(users)
+          .set({ email: demo.email, updatedAt: new Date() })
+          .where(eq(users.email, demo.legacyEmail));
+      }
     }
+
+    const [row] = await db
+      .insert(users)
+      .values({
+        email: demo.email,
+        name: demo.name,
+        role: demo.role,
+        timezone: demo.timezone,
+        passwordHash,
+      })
+      .onConflictDoUpdate({
+        target: users.email,
+        set: {
+          passwordHash,
+          name: demo.name,
+          role: demo.role,
+          timezone: demo.timezone,
+          updatedAt: new Date(),
+        },
+      })
+      .returning({ id: users.id });
+
+    if (row) ids[demo.email] = row.id;
   }
 
-  const authorId = ids['author@emni.dev'];
-  const adminId = ids['admin@emni.dev'];
+  const authorId = ids['user@gmail.com'];
+  const adminId = ids['admin@gmail.com'];
   const viewerId = ids['viewer@emni.dev'];
   if (!authorId || !adminId || !viewerId) throw new Error('Failed to seed demo users');
 

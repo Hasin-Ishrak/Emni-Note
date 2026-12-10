@@ -10,8 +10,8 @@
  * and the audit log. The throwaway author is deleted at the end (cascade cleanup).
  */
 const BASE = process.env.SMOKE_API_URL ?? 'http://localhost:4000/api/v1';
-const ADMIN_EMAIL = process.env.SMOKE_ADMIN_EMAIL ?? 'admin@emni.dev';
-const ADMIN_PASSWORD = process.env.SMOKE_ADMIN_PASSWORD ?? 'Password123!';
+const ADMIN_EMAIL = process.env.SMOKE_ADMIN_EMAIL ?? 'admin@gmail.com';
+const ADMIN_PASSWORD = process.env.SMOKE_ADMIN_PASSWORD ?? '1234';
 
 function jar() {
   return { cookies: new Map() };
