@@ -40,4 +40,5 @@ active.
 
 ## Commit
 
-`87b56df` — `feat: complete notes desk with queue publishing, SSE progress, review, audit and logging`
+Feature commit: `feat: complete notes desk with queue publishing, SSE progress, review, audit and
+logging`. This handoff is committed immediately after it; `git log -1` is the exact final hash.
