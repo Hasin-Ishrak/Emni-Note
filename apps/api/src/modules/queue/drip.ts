@@ -94,6 +94,33 @@ export function isChainStalled(input: {
   return input.waitingRuns > 0;
 }
 
+/**
+ * Recovery may put a run back to waiting only while its note is still in the queue
+ * (QUEUED or PUBLISHING) and the run never finished. Read both under the author lock:
+ * a worker that just published the note must not see it turned back into QUEUED.
+ */
+export function canRequeueRun(input: {
+  noteStatus: string | null;
+  runFound: boolean;
+  runFinishedAt: Date | null;
+}): boolean {
+  if (input.noteStatus !== 'QUEUED' && input.noteStatus !== 'PUBLISHING') return false;
+  return input.runFound && input.runFinishedAt === null;
+}
+
+/**
+ * Stuck send check for a PUBLISHING note already past the publish timeout. Jobs that
+ * are only waiting (behind the rate limiter, `waiting`/`prioritized`) or resting
+ * between retries (`delayed`) are healthy and must be left alone. A missing, failed
+ * or completed job while the run is open is stuck, and so is a job still `active`
+ * this long after it started (far beyond the per job timeout).
+ */
+export function isStuckPublishJob(state: string | null): boolean {
+  if (state === null) return true;
+  if (state === 'active') return true;
+  return !LIVE_BULL_STATES.has(state);
+}
+
 export const LIVE_BULL_STATES: ReadonlySet<string> = new Set([
   'waiting',
   'active',

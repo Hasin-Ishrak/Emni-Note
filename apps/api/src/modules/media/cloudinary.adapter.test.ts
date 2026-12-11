@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CloudinaryAdapter, folderOfPublicId } from './cloudinary.adapter';
+import { CloudinaryAdapter, encodePublicId, folderOfPublicId } from './cloudinary.adapter';
 import { FakeMediaStorage } from './fake-media-storage';
 
 const config = { cloudName: 'demo', apiKey: 'key', apiSecret: 'secret', uploadPreset: 'preset' };
@@ -64,5 +64,25 @@ describe('FakeMediaStorage dynamic folders', () => {
     storage.put({ publicId: 'emni/tmp/a', assetFolder: 'emni/tmp' });
     const moved = await storage.moveAsset('emni/tmp/a', 'emni/notes/n1/a');
     expect(moved.assetFolder).toBe('emni/notes/n1');
+  });
+});
+
+describe('CloudinaryAdapter public id safety', () => {
+  it('encodes normal segments and keeps the slashes', () => {
+    expect(encodePublicId('emni/tmp/a b')).toBe('emni/tmp/a%20b');
+  });
+
+  it('refuses dot and empty segments before any request is made', async () => {
+    const { calls, fetchFn } = recordingFetch([resource('emni/notes/n1/a')]);
+    const adapter = CloudinaryAdapter.create({ config, fetchFn });
+    for (const bad of ['emni/tmp/../notes/n1/a', 'emni/tmp/./a', 'emni/tmp//a', '..']) {
+      expect(() => encodePublicId(bad)).toThrow();
+      await expect(adapter.getAsset(bad)).rejects.toMatchObject({ code: 'ATTACHMENT_UPLOAD_INCOMPLETE' });
+      await expect(adapter.deleteAsset(bad)).rejects.toMatchObject({ code: 'ATTACHMENT_UPLOAD_INCOMPLETE' });
+      await expect(adapter.moveAsset(bad, 'emni/notes/n1/a')).rejects.toMatchObject({
+        code: 'ATTACHMENT_UPLOAD_INCOMPLETE',
+      });
+    }
+    expect(calls).toHaveLength(0);
   });
 });

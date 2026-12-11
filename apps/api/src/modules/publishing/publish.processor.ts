@@ -29,6 +29,7 @@ import { AttachmentsService } from '../attachments/attachments.service';
 import { QueueService, type PublishJobData } from '../queue/queue.service';
 import { shouldSkipReview } from '../trust/trust.rules';
 import { PublishService } from './publish.service';
+import { failedHandlerMayFinalize } from './publish.rules';
 import { delay } from './publish.utils';
 import {
   classifyPublishError,
@@ -93,6 +94,15 @@ export class PublishProcessor extends WorkerHost {
 
     const attempt = job.attemptsMade + 1;
     const run = await this.markActive(note, job, attempt);
+    if (!run) {
+      // Removed from the queue between the read above and now: do not send it.
+      this.logger.info(
+        { event: 'queue.job.completed', noteId, skipped: true },
+        'Publish skipped because the note left the queue',
+      );
+      await this.afterRun(note.authorId);
+      return;
+    }
 
     try {
       await withTimeout(this.publishSteps(job, note, run), this.jobTimeoutMs);
@@ -135,7 +145,18 @@ export class PublishProcessor extends WorkerHost {
     try {
       const [note] = await this.database.db.select().from(notes).where(eq(notes.id, noteId)).limit(1);
       if (!note) return;
-      if (note.status === 'QUEUED' || note.status === 'PUBLISHING') {
+      const runId = job.data?.runId;
+      const [run] = runId
+        ? await this.database.db
+            .select({ finishedAt: publishJobs.finishedAt })
+            .from(publishJobs)
+            .where(eq(publishJobs.id, runId))
+            .limit(1)
+        : [];
+      // The processor normally closed the run already. If the writer retried since,
+      // the note is QUEUED again under a new run: leave that run alone.
+      const mayFinalize = failedHandlerMayFinalize({ jobRunId: runId, run });
+      if (mayFinalize && (note.status === 'QUEUED' || note.status === 'PUBLISHING')) {
         const finishedAt = new Date();
         await this.database.db
           .update(notes)
@@ -144,9 +165,14 @@ export class PublishProcessor extends WorkerHost {
         await this.database.db
           .update(publishJobs)
           .set({ status: 'FAILED', errorCode: 'JOB_FAILED', finishedAt, updatedAt: finishedAt })
-          .where(and(eq(publishJobs.noteId, noteId), isNull(publishJobs.finishedAt)));
+          .where(
+            runId
+              ? and(eq(publishJobs.id, runId), isNull(publishJobs.finishedAt))
+              : and(eq(publishJobs.noteId, noteId), isNull(publishJobs.finishedAt)),
+          );
         await this.auditFailed(noteId, job.attemptsMade, this.describe(error), 'JOB_FAILED');
       }
+      // Always kick: a newer run of this note may be waiting for this job to leave.
       await this.afterRun(note.authorId);
     } catch (dbError) {
       this.logger.error(
@@ -170,14 +196,23 @@ export class PublishProcessor extends WorkerHost {
     await this.stage(job, note, run, 90);
   }
 
-  /** Finds (or opens) this send's run row and marks it active. */
-  private async markActive(note: NoteRow, job: Job<PublishJobData>, attempt: number): Promise<PublishJobRow> {
+  /**
+   * Finds (or opens) this send's run row and marks it active. Returns null when the
+   * note is no longer QUEUED or PUBLISHING (removed from the queue meanwhile).
+   */
+  private async markActive(
+    note: NoteRow,
+    job: Job<PublishJobData>,
+    attempt: number,
+  ): Promise<PublishJobRow | null> {
     const now = new Date();
     return this.database.db.transaction(async (tx) => {
-      await tx
+      const claimed = await tx
         .update(notes)
         .set({ status: 'PUBLISHING', queuePosition: null, updatedAt: now })
-        .where(eq(notes.id, note.id));
+        .where(and(eq(notes.id, note.id), inArray(notes.status, ['QUEUED', 'PUBLISHING'])))
+        .returning({ id: notes.id });
+      if (claimed.length === 0) return null;
 
       let run: PublishJobRow | undefined;
       if (job.data?.runId) {

@@ -299,7 +299,7 @@ export default function MyPostsPage() {
             <Button asChild variant="outline">
               <Link href="/dashboard/queue">
                 <ListOrdered aria-hidden="true" />
-                Your queue
+                Waiting room
               </Link>
             </Button>
             <Button asChild>

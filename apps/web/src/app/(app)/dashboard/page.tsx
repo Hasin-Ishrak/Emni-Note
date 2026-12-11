@@ -90,7 +90,7 @@ export default function DashboardPage() {
             <Button asChild variant="outline">
               <Link href="/dashboard/queue">
                 <ListOrdered className="size-4" aria-hidden="true" />
-                Your queue
+                Waiting room
               </Link>
             </Button>
             <Button asChild>

@@ -126,7 +126,12 @@ export const registerAttachmentSchema = z.object({
     .trim()
     .min(1)
     .max(255)
-    .regex(/^emni\/tmp\/[A-Za-z0-9_\-./]+$/, 'Upload the image to the emni/tmp folder first'),
+    .regex(/^emni\/tmp\/[A-Za-z0-9_\-./]+$/, 'Upload the image to the emni/tmp folder first')
+    // No empty, "." or ".." segments: they would let a path escape emni/tmp.
+    .refine(
+      (id) => id.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..'),
+      'Upload the image to the emni/tmp folder first',
+    ),
   originalName: z.string().trim().max(200).optional(),
 });
 

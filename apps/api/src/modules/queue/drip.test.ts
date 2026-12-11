@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { QueueMoveError, applyQueueMove, isChainStalled, pickNextRun, type DripRun } from './drip';
+import {
+  QueueMoveError,
+  applyQueueMove,
+  canRequeueRun,
+  isChainStalled,
+  isStuckPublishJob,
+  pickNextRun,
+  type DripRun,
+} from './drip';
 
 const order = ['a', 'b', 'c', 'd'];
 
@@ -98,6 +106,35 @@ describe('isChainStalled', () => {
   it('leaves live jobs alone', () => {
     for (const state of ['waiting', 'active', 'delayed', 'prioritized']) {
       expect(isChainStalled({ waitingRuns: 3, dispatchedRun: true, dispatchedJobState: state })).toBe(false);
+    }
+  });
+});
+
+describe('canRequeueRun', () => {
+  it('requeues only an unfinished run of a note still in the queue', () => {
+    expect(canRequeueRun({ noteStatus: 'PUBLISHING', runFound: true, runFinishedAt: null })).toBe(true);
+    expect(canRequeueRun({ noteStatus: 'QUEUED', runFound: true, runFinishedAt: null })).toBe(true);
+  });
+
+  it('never turns a just published or removed note back into QUEUED', () => {
+    for (const noteStatus of ['PUBLISHED', 'PENDING_REVIEW', 'FAILED', 'DRAFT', null]) {
+      expect(canRequeueRun({ noteStatus, runFound: true, runFinishedAt: null })).toBe(false);
+    }
+    expect(canRequeueRun({ noteStatus: 'PUBLISHING', runFound: true, runFinishedAt: new Date() })).toBe(false);
+    expect(canRequeueRun({ noteStatus: 'PUBLISHING', runFound: false, runFinishedAt: null })).toBe(false);
+  });
+});
+
+describe('isStuckPublishJob', () => {
+  it('leaves jobs waiting behind the limiter or between retries alone', () => {
+    for (const state of ['waiting', 'prioritized', 'delayed', 'waiting-children']) {
+      expect(isStuckPublishJob(state)).toBe(false);
+    }
+  });
+
+  it('flags missing, failed, completed, and long running active jobs', () => {
+    for (const state of [null, 'failed', 'completed', 'unknown', 'active']) {
+      expect(isStuckPublishJob(state)).toBe(true);
     }
   });
 });

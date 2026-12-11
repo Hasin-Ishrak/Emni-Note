@@ -25,8 +25,8 @@ export class EventsController {
 
   /** Global channel for every signed in role: new notes announced by the 10 minute cron. */
   @Sse('public')
-  streamPublic(): Observable<MessageEvent> {
-    return this.events.streamPublic();
+  streamPublic(@CurrentUser() user: AuthenticatedUser): Observable<MessageEvent> {
+    return this.events.streamPublic(user);
   }
 
   /** Recent announcements for the notification bell, newest first. */

@@ -120,13 +120,18 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<PasswordChangedDto> {
-    const { accessToken, ...result } = await this.auth.changePassword(
+    const { accessToken, refreshToken, ...result } = await this.auth.changePassword(
       user,
       body,
       request.cookies?.[REFRESH_COOKIE],
+      requestMeta(request),
     );
-    // Older access tokens are refused from now on; this session gets a fresh one.
-    response.cookie(ACCESS_COOKIE, accessToken, accessCookieOptions(this.cookieConfig()));
+    // Older tokens are refused from now on; this session gets fresh ones.
+    if (refreshToken) {
+      setSessionCookies(response, { accessToken, refreshToken }, this.cookieConfig());
+    } else {
+      response.cookie(ACCESS_COOKIE, accessToken, accessCookieOptions(this.cookieConfig()));
+    }
     return result;
   }
 

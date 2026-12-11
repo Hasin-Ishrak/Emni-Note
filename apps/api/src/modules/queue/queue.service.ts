@@ -28,10 +28,12 @@ import { AppError } from '../../common/errors';
 import { LOGGER } from '../../common/logger';
 import { EventBusPort } from '../../common/ports';
 import { AuditService, type AuditActor } from '../audit/audit.service';
+import { liveJobBelongsToOtherRun } from '../publishing/publish.rules';
 import {
   LIVE_BULL_STATES,
   QueueMoveError,
   applyQueueMove,
+  canRequeueRun,
   isChainStalled,
   pickNextRun,
   type DripDecision,
@@ -417,7 +419,16 @@ export class QueueService {
     if (decision.action !== 'dispatch') return decision;
 
     try {
-      await this.enqueueNote(decision.noteId, decision.runId);
+      const result = await this.enqueueNote(decision.noteId, decision.runId);
+      if (result === 'other-run-live') {
+        // The previous send's job still holds the job id. Leave the run waiting; that
+        // job's failed handler (or the recovery cron) kicks the chain again.
+        await this.database.db
+          .update(publishJobs)
+          .set({ dispatchedAt: null, updatedAt: new Date() })
+          .where(and(eq(publishJobs.id, decision.runId), isNull(publishJobs.startedAt)));
+        return { action: 'busy', runId: decision.runId, noteId: decision.noteId };
+      }
       this.logger.info(
         { event: 'queue.drip.dispatched', authorId, noteId: decision.noteId, runId: decision.runId },
         'Next note of the batch handed to the worker',
@@ -517,9 +528,33 @@ export class QueueService {
    * Recovery path: a run whose worker vanished goes back to waiting, at the front of
    * the queue, so the chain sends it next.
    */
-  async requeueRun(noteId: string, authorId: string, runId?: string): Promise<void> {
-    await this.database.db.transaction(async (tx) => {
+  async requeueRun(noteId: string, authorId: string, runId?: string): Promise<boolean> {
+    return this.database.db.transaction(async (tx) => {
       await this.lockAuthor(tx, authorId);
+      // Re-read under lock: the worker may have finished this run (PUBLISHED,
+      // PENDING_REVIEW, FAILED) or the writer removed the note since the cron looked.
+      const [note] = await tx
+        .select({ status: notes.status })
+        .from(notes)
+        .where(eq(notes.id, noteId))
+        .for('update');
+      let run: { finishedAt: Date | null } | undefined = { finishedAt: null };
+      if (runId) {
+        [run] = await tx
+          .select({ finishedAt: publishJobs.finishedAt })
+          .from(publishJobs)
+          .where(eq(publishJobs.id, runId))
+          .for('update');
+      }
+      const allowed = canRequeueRun({
+        noteStatus: note?.status ?? null,
+        runFound: Boolean(run),
+        runFinishedAt: run?.finishedAt ?? null,
+      });
+      if (!allowed) {
+        this.logger.info({ event: 'queue.drip.requeue_skipped', noteId, runId }, 'Run already finished; not requeued');
+        return false;
+      }
       const [first] = await tx
         .select({ value: sql<number | null>`min(${notes.queuePosition})` })
         .from(notes)
@@ -556,6 +591,7 @@ export class QueueService {
           status: 'PENDING',
         });
       }
+      return true;
     });
   }
 
@@ -567,11 +603,18 @@ export class QueueService {
    * Idempotent producer. The BullMQ job id is the note id, so a note has at most one
    * live job; finished jobs with the same id are replaced.
    */
-  async enqueueNote(noteId: string, runId?: string): Promise<'enqueued' | 'deduped'> {
+  async enqueueNote(noteId: string, runId?: string): Promise<'enqueued' | 'deduped' | 'other-run-live'> {
     try {
       const existing = await this.queue.getJob(noteId);
       if (existing) {
         const state = await existing.getState();
+        if (LIVE_BULL_STATES.has(state) && liveJobBelongsToOtherRun(existing.data?.runId, runId)) {
+          this.logger.info(
+            { event: 'queue.job.deduped', noteId, jobId: noteId, state, runId, liveRunId: existing.data?.runId },
+            'An earlier send of this note is still live; the new run waits',
+          );
+          return 'other-run-live';
+        }
         if (LIVE_BULL_STATES.has(state)) {
           this.logger.info(
             { event: 'queue.job.deduped', noteId, jobId: noteId, state },

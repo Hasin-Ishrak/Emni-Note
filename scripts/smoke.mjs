@@ -772,6 +772,23 @@ try {
     recent.status === 200 && recent.body?.data?.[0]?.type === 'notes.announced',
     `status ${recent.status}`,
   );
+  // A note hidden after it was announced must drop out of the bell list.
+  const listedBefore = (recent.body?.data ?? []).some((e) => e.notes?.some((n) => n.id === autoId));
+  const hideAnnounced = await req(moderator, 'POST', `/moderation/notes/${autoId}/hide`, {
+    reason: 'Smoke check, hidden after the announcement.',
+  });
+  const recentAfterHide = await req(author, 'GET', '/events/public/recent?limit=50');
+  check(
+    'hidden notes drop out of the recent announcements',
+    hideAnnounced.status === 200 &&
+      recentAfterHide.status === 200 &&
+      !(recentAfterHide.body?.data ?? []).some((e) => e.notes?.some((n) => n.id === autoId)) &&
+      (recentAfterHide.body?.data ?? []).every((e) => e.notes?.length >= 1 && e.count >= e.notes.length),
+    `hide ${hideAnnounced.status} listed before ${listedBefore}`,
+  );
+  await req(moderator, 'POST', `/moderation/notes/${autoId}/unhide`);
+  // Hiding reset the writer's trust; put it back for the checks below.
+  await req(admin, 'PATCH', `/users/${authorId}/trust`, { trusted: true });
   publicStream.close();
 
   // Page based admin lists.
@@ -1012,6 +1029,10 @@ async function smokeAttachments() {
   );
   const outside = await req(author, 'POST', `/notes/${goodId}/attachments`, { publicId: 'elsewhere/x' });
   check('uploads outside emni/tmp are rejected', outside.status === 400, `status ${outside.status}`);
+  for (const publicId of [`emni/tmp/../notes/${goodId}/x`, 'emni/tmp/./x', 'emni/tmp//x', 'emni/tmp/%2e%2e/x/..']) {
+    const traversal = await req(author, 'POST', `/notes/${goodId}/attachments`, { publicId });
+    check(`dot segment public id is rejected (${publicId})`, traversal.status === 400, `status ${traversal.status}`);
+  }
 
   const upload = await uploadTiny(signed.body.data, 'sunrise.png');
   check(
@@ -1041,6 +1062,15 @@ async function smokeAttachments() {
   });
   const badId = bad.body?.data?.id;
   if (badId) created.push(badId);
+  const claimOther = await req(author, 'POST', `/notes/${badId}/attachments`, {
+    publicId: upload.body.public_id,
+    originalName: 'stolen.png',
+  });
+  check(
+    'an image kept by another note cannot be claimed',
+    claimOther.status === 409 && claimOther.body?.error?.code === 'CONFLICT',
+    `status ${claimOther.status} ${claimOther.body?.error?.code}`,
+  );
   const badSigned = await req(author, 'POST', '/media/sign');
   const badUpload = await uploadTiny(badSigned.body.data, 'holiday.png');
   const badRegistered = await req(author, 'POST', `/notes/${badId}/attachments`, {
@@ -1068,6 +1098,12 @@ async function smokeAttachments() {
       moved?.url?.includes(`emni/notes/${goodId}/`) &&
       goodNote.body?.data?.attachmentCount === 1,
     `${goodStatus} ${moved?.publicId}`,
+  );
+  const lateSwap = await req(author, 'DELETE', `/notes/${goodId}/attachments/${moved?.id}`);
+  check(
+    'writer cannot remove images once the note left the editor',
+    lateSwap.status === 409 && lateSwap.body?.error?.code === 'INVALID_TRANSITION',
+    `status ${lateSwap.status} ${lateSwap.body?.error?.code}`,
   );
   if (env) {
     const badStatus = await waitForStatus(author, badId, ['PENDING_REVIEW', 'PUBLISHED', 'FAILED'], 30_000);
@@ -1097,6 +1133,10 @@ async function smokeAttachments() {
   stream.close();
 
   // Clean up the real image in Cloudinary through the API.
-  const removed = await req(admin, 'DELETE', `/notes/${goodId}/attachments/${moved?.id ?? registered.body?.data?.id}`);
-  check('attachment deleted (storage cleaned up)', removed.status === 204, `status ${removed.status}`);
+  const removed = await req(
+    moderator,
+    'DELETE',
+    `/notes/${goodId}/attachments/${moved?.id ?? registered.body?.data?.id}`,
+  );
+  check('moderator deletes the attachment (storage cleaned up)', removed.status === 204, `status ${removed.status}`);
 }

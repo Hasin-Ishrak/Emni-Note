@@ -21,5 +21,16 @@ describe('round 2 query and body schemas', () => {
   it('only registers uploads from emni/tmp', () => {
     expect(registerAttachmentSchema.parse({ publicId: 'emni/tmp/a_b-1' }).publicId).toBe('emni/tmp/a_b-1');
     expect(() => registerAttachmentSchema.parse({ publicId: 'emni/notes/x/a' })).toThrow();
+    expect(registerAttachmentSchema.parse({ publicId: 'emni/tmp/sub/a.b' }).publicId).toBe('emni/tmp/sub/a.b');
+    for (const publicId of [
+      'emni/tmp/../notes/x/a',
+      'emni/tmp/..',
+      'emni/tmp/./a',
+      'emni/tmp//a',
+      'emni/tmp/a/',
+      'emni/tmp/a/../../other',
+    ]) {
+      expect(() => registerAttachmentSchema.parse({ publicId }), publicId).toThrow();
+    }
   });
 });

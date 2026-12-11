@@ -143,6 +143,8 @@ export class CloudinaryAdapter extends MediaStoragePort {
   }
 
   async moveAsset(publicId: string, toPublicId: string): Promise<MediaAsset> {
+    assertSafePublicId(publicId);
+    assertSafePublicId(toPublicId);
     if (publicId === toPublicId) {
       const same = await this.getAsset(publicId);
       if (!same) throw new MediaError('ATTACHMENT_UPLOAD_INCOMPLETE', { detail: 'Asset not found', status: 404 });
@@ -187,6 +189,7 @@ export class CloudinaryAdapter extends MediaStoragePort {
   }
 
   async deleteAsset(publicId: string): Promise<void> {
+    assertSafePublicId(publicId);
     const result = await this.upload<{ result?: string }>(
       'destroy',
       { public_id: publicId, invalidate: true },
@@ -300,7 +303,24 @@ export class CloudinaryAdapter extends MediaStoragePort {
   }
 }
 
+/**
+ * Refuses public ids with empty, "." or ".." segments. Such an id would escape its
+ * folder once it is placed in an Admin API URL path (URL normalisation resolves the
+ * dot segments) or name an asset other than the one that was checked.
+ */
+export function assertSafePublicId(publicId: string): void {
+  const segments = publicId.split('/');
+  if (publicId.length === 0 || segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
+    throw new MediaError('ATTACHMENT_UPLOAD_INCOMPLETE', {
+      transient: false,
+      status: 400,
+      detail: 'Image id is not valid',
+    });
+  }
+}
+
 /** Encodes each path segment of a public id but keeps the folder slashes. */
-function encodePublicId(publicId: string): string {
+export function encodePublicId(publicId: string): string {
+  assertSafePublicId(publicId);
   return publicId.split('/').map(encodeURIComponent).join('/');
 }

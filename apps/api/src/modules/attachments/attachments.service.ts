@@ -1,11 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Logger } from 'pino';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import {
   canModerate,
   type AttachmentDto,
   type MediaSignatureDto,
-  type NoteStatus,
   type RegisterAttachmentInput,
 } from '@emni/shared';
 import { DatabaseService } from '../../database/database.module';
@@ -27,9 +26,15 @@ import {
 } from '../media/media-rules';
 import { PublishStepError } from '../publishing/publish-errors';
 import { attachmentName, toAttachmentDto } from './attachments.mapper';
+import { EDITABLE_STATUSES, attachmentRemovalVerdict, isClaimableTmpAsset } from './attachments.rules';
 
-/** Notes whose images can still change. */
-const EDITABLE_STATUSES: NoteStatus[] = ['DRAFT', 'REJECTED', 'FAILED'];
+function isUniqueViolation(error: unknown): boolean {
+  for (let current: unknown = error, depth = 0; current && depth < 4; depth += 1) {
+    if (typeof current === 'object' && (current as { code?: unknown }).code === '23505') return true;
+    current = typeof current === 'object' ? (current as { cause?: unknown }).cause : undefined;
+  }
+  return false;
+}
 
 type Db = DatabaseService['db'];
 
@@ -82,6 +87,17 @@ export class AttachmentsService {
       await this.refuse(user, noteId, 'ATTACHMENT_LIMIT_REACHED', input);
       throw new AppError('ATTACHMENT_LIMIT_REACHED');
     }
+    // An image already kept by another note belongs to that note: never claim it
+    // (and never delete it below if it fails validation).
+    const [claimed] = await this.database.db
+      .select({ id: noteAttachments.id })
+      .from(noteAttachments)
+      .where(and(eq(noteAttachments.publicId, input.publicId), ne(noteAttachments.noteId, noteId)))
+      .limit(1);
+    if (claimed) {
+      await this.refuse(user, noteId, 'CONFLICT', input);
+      throw new AppError('CONFLICT');
+    }
 
     let asset;
     try {
@@ -89,7 +105,7 @@ export class AttachmentsService {
     } catch (error) {
       throw this.toAppError(error);
     }
-    if (!asset) {
+    if (!asset || !isClaimableTmpAsset(input.publicId, asset.publicId)) {
       await this.refuse(user, noteId, 'ATTACHMENT_UPLOAD_INCOMPLETE', input);
       throw new AppError('ATTACHMENT_UPLOAD_INCOMPLETE');
     }
@@ -102,29 +118,35 @@ export class AttachmentsService {
       throw new AppError(verdict.code, undefined, { format: asset.format, bytes: asset.bytes });
     }
 
-    const [row] = await this.database.db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`attach:${noteId}`}))`);
-      const [count] = await tx
-        .select({ value: sql<number>`count(*)::int`, top: sql<number | null>`max(${noteAttachments.position})` })
-        .from(noteAttachments)
-        .where(eq(noteAttachments.noteId, noteId));
-      if ((count?.value ?? 0) >= MAX_ATTACHMENTS_PER_NOTE) throw new AppError('ATTACHMENT_LIMIT_REACHED');
-      return tx
-        .insert(noteAttachments)
-        .values({
-          noteId,
-          publicId: asset.publicId,
-          url: asset.secureUrl,
-          format: asset.format,
-          bytes: asset.bytes,
-          width: asset.width ?? null,
-          height: asset.height ?? null,
-          originalName: input.originalName ?? null,
-          position: (count?.top ?? 0) + 1,
-          status: 'VERIFIED',
-        })
-        .returning();
-    });
+    const [row] = await this.database.db
+      .transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`attach:${noteId}`}))`);
+        const [count] = await tx
+          .select({ value: sql<number>`count(*)::int`, top: sql<number | null>`max(${noteAttachments.position})` })
+          .from(noteAttachments)
+          .where(eq(noteAttachments.noteId, noteId));
+        if ((count?.value ?? 0) >= MAX_ATTACHMENTS_PER_NOTE) throw new AppError('ATTACHMENT_LIMIT_REACHED');
+        return tx
+          .insert(noteAttachments)
+          .values({
+            noteId,
+            publicId: asset.publicId,
+            url: asset.secureUrl,
+            format: asset.format,
+            bytes: asset.bytes,
+            width: asset.width ?? null,
+            height: asset.height ?? null,
+            originalName: input.originalName ?? null,
+            position: (count?.top ?? 0) + 1,
+            status: 'VERIFIED',
+          })
+          .returning();
+      })
+      .catch((error: unknown) => {
+        // Another note kept the same image between the check above and the insert.
+        if (isUniqueViolation(error)) throw new AppError('CONFLICT');
+        throw error;
+      });
     if (!row) throw new AppError('INTERNAL');
 
     await this.audit.record({
@@ -143,8 +165,8 @@ export class AttachmentsService {
 
   async remove(user: AuthenticatedUser, noteId: string, attachmentId: string): Promise<void> {
     const note = await this.loadNote(noteId);
-    if (note.authorId !== user.id && user.role !== 'ADMIN') throw new AppError('NOTE_NOT_OWNED');
-    if (note.status === 'PUBLISHING') throw new AppError('INVALID_TRANSITION');
+    const verdict = attachmentRemovalVerdict(user, note);
+    if (verdict !== 'OK') throw new AppError(verdict);
 
     const [row] = await this.database.db
       .delete(noteAttachments)

@@ -12,6 +12,7 @@ import { withRedisLock } from '../../common/redis/redis-lock';
 import { AuditService } from '../audit/audit.service';
 import { AttachmentsService } from '../attachments/attachments.service';
 import { QueueService } from '../queue/queue.service';
+import { isStuckPublishJob } from '../queue/drip';
 
 const LOCK_TTL_MS = 240_000;
 const MEDIA_LOCK_TTL_MS = 50 * 60_000;
@@ -25,6 +26,7 @@ interface RecoveryCounts {
 export class RecoverySchedulerService {
   private readonly enabled: boolean;
   private readonly publishTimeoutMs: number;
+  private readonly jobTimeoutMs: number;
   private readonly auditRetentionDays: number;
 
   constructor(
@@ -38,6 +40,7 @@ export class RecoverySchedulerService {
   ) {
     this.enabled = config.get<string>('SCHEDULER_ENABLED') !== 'false';
     this.publishTimeoutMs = this.numberFromConfig(config, 'PUBLISH_TIMEOUT_MS', 600_000);
+    this.jobTimeoutMs = this.numberFromConfig(config, 'PUBLISH_JOB_TIMEOUT_MS', 120_000);
     this.auditRetentionDays = this.numberFromConfig(config, 'AUDIT_RETENTION_DAYS', 30);
   }
 
@@ -93,9 +96,13 @@ export class RecoverySchedulerService {
     return { chains, publishing };
   }
 
-  /** PUBLISHING past the timeout with no active BullMQ job goes back to waiting. */
+  /**
+   * PUBLISHING past the timeout whose BullMQ job is gone (missing, failed, completed)
+   * or still active beyond the job timeout goes back to waiting. Jobs waiting behind
+   * the limiter or between retries are left alone.
+   */
   private async recoverStuckPublishing(): Promise<number> {
-    const cutoff = Date.now() - this.publishTimeoutMs;
+    const cutoff = Date.now() - Math.max(this.publishTimeoutMs, this.jobTimeoutMs);
     const candidates = await this.database.db.select().from(notes).where(eq(notes.status, 'PUBLISHING'));
 
     let recovered = 0;
@@ -111,10 +118,11 @@ export class RecoverySchedulerService {
 
       try {
         const state = await this.queue.getJobState(note.id);
-        if (state === 'active') continue;
+        // Waiting behind the limiter or resting between retries is not stuck.
+        if (!isStuckPublishJob(state)) continue;
         await this.queue.removeNoteJob(note.id);
-        await this.queue.requeueRun(note.id, note.authorId, latest?.finishedAt ? undefined : latest?.id);
-        recovered += 1;
+        const requeued = await this.queue.requeueRun(note.id, note.authorId, latest?.finishedAt ? undefined : latest?.id);
+        if (requeued) recovered += 1;
       } catch (error) {
         this.logger.error(
           { event: 'queue.job.failed', noteId: note.id, reason: 'stuck_publishing', err: this.describe(error) },
