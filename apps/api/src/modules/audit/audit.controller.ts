@@ -1,15 +1,15 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
-import { listAuditQuerySchema, type ListAuditQuery } from '@emni/shared';
-import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { Controller, Get, Query } from '@nestjs/common';
+import {
+  listAuditPageQuerySchema,
+  type AuditLogDto,
+  type ListAuditPageQuery,
+  type PagedResult,
+} from '@emni/shared';
 import { Roles } from '../../common/decorators/roles.decorator';
-import { AuthGuard } from '../../common/guards/auth.guard';
-import { RolesGuard } from '../../common/guards/roles.guard';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
-import type { AuthenticatedUser } from '../../common/auth.types';
 import { AuditService } from './audit.service';
 
 @Controller('audit')
-@UseGuards(AuthGuard, RolesGuard)
 @Roles('ADMIN')
 export class AuditController {
   constructor(private readonly audit: AuditService) {}
@@ -21,24 +21,27 @@ export class AuditController {
 
   @Get()
   async list(
-    @Query(new ZodValidationPipe(listAuditQuerySchema)) query: ListAuditQuery,
-    @CurrentUser() _user: AuthenticatedUser,
-  ) {
-    const rows = await this.audit.list(query);
-    const visible = rows.slice(0, query.limit);
-    const last = visible.at(-1);
-    const nextCursor =
-      rows.length > query.limit && last
-        ? `${last.log.createdAt.toISOString()}|${last.log.id}`
-        : null;
-
+    @Query(new ZodValidationPipe(listAuditPageQuerySchema)) query: ListAuditPageQuery,
+  ): Promise<PagedResult<AuditLogDto>> {
+    const { rows, pageInfo } = await this.audit.list(query);
     return {
-      items: visible.map((row) => ({
-        ...row.log,
-        createdAt: row.log.createdAt.toISOString(),
+      items: rows.map((row) => ({
+        id: row.log.id,
+        actorId: row.log.actorId,
         actorName: row.actorName,
+        actorRole: row.log.actorRole,
+        action: row.log.action,
+        entityType: row.log.entityType,
+        entityId: row.log.entityId,
+        outcome: row.log.outcome,
+        severity: row.log.severity,
+        messageCode: row.log.messageCode,
+        message: row.log.message,
+        metadata: row.log.metadata ?? null,
+        requestId: row.log.requestId,
+        createdAt: row.log.createdAt.toISOString(),
       })),
-      pageInfo: { nextCursor, prevCursor: null, hasNext: Boolean(nextCursor), limit: query.limit },
+      pageInfo,
     };
   }
 }

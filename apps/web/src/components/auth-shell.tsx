@@ -1,7 +1,10 @@
+'use client';
+
 import Link from 'next/link';
+import { useRef, type ReactNode } from 'react';
 import { ArrowLeft } from 'lucide-react';
-import type { ReactNode } from 'react';
 import { ThemeToggle } from '@/components/ui/theme-toggle';
+import { fadeUpStagger, gsap, motionTokens, useMotion } from '@/lib/motion';
 
 interface AuthShellProps {
   title: string;
@@ -12,11 +15,39 @@ interface AuthShellProps {
 }
 
 export function AuthShell({ title, description, children, footer }: AuthShellProps) {
+  const scope = useRef<HTMLDivElement>(null);
+
+  useMotion(
+    ({ reduced }) => {
+      const timeline = gsap.timeline();
+      if (!reduced) {
+        timeline.fromTo(
+          '[data-motion="card"]',
+          { autoAlpha: 0, y: 18, scale: 0.985 },
+          {
+            autoAlpha: 1,
+            y: 0,
+            scale: 1,
+            duration: 0.7,
+            ease: motionTokens.ease,
+            clearProps: 'transform',
+          },
+        );
+      }
+      fadeUpStagger('[data-motion="item"]', { reduced, timeline, position: '-=0.45', y: 10 });
+    },
+    { scope },
+  );
+
   return (
     <main id="main" className="relative flex min-h-dvh flex-col overflow-hidden">
-      <div className="pointer-events-none absolute inset-0 paper-grain opacity-70" aria-hidden="true" />
+      <div className="pointer-events-none absolute inset-0 hero-glow" aria-hidden="true" />
+      <div
+        className="pointer-events-none absolute inset-0 paper-grain opacity-60"
+        aria-hidden="true"
+      />
 
-      <div className="relative flex items-center justify-between gap-4 px-5 py-5 sm:px-8">
+      <div className="relative flex items-center justify-between gap-4 px-4 py-4 sm:px-8 sm:py-5">
         <Link
           href="/"
           className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
@@ -27,41 +58,69 @@ export function AuthShell({ title, description, children, footer }: AuthShellPro
         <ThemeToggle />
       </div>
 
-      <div className="relative flex flex-1 items-center justify-center px-5 pb-16 pt-4 sm:px-8">
-        <div className="w-full max-w-md">
-          <div className="rounded-2xl border border-border bg-card/85 p-6 shadow-paper sm:p-9">
+      <div
+        ref={scope}
+        className="relative flex flex-1 items-center justify-center px-4 pb-16 pt-2 sm:px-8 sm:pt-4"
+      >
+        <div className="w-full max-w-[27rem]">
+          <div
+            data-motion="card"
+            className="rounded-3xl border border-border/75 bg-card/90 p-6 shadow-soft backdrop-blur-sm sm:p-10"
+          >
             <div className="flex flex-col items-center text-center">
               <Link
+                data-motion="item"
                 href="/"
                 className="inline-flex items-baseline gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background"
-                aria-label="Emni notes desk, home"
+                aria-label="Emni writing desk, home"
               >
                 <span className="font-serif text-3xl font-medium leading-none tracking-tightest">
                   Emni
                 </span>
-                <span className="border-l border-border pl-2.5 text-2xs leading-tight text-muted-foreground">
-                  notes
+                <span className="border-l border-border pl-2.5 text-left text-2xs leading-tight text-muted-foreground">
+                  writing
                   <br />
                   desk
                 </span>
               </Link>
 
-              <span className="mt-6 block h-1 w-10 rounded-full bg-brand" aria-hidden="true" />
+              <span
+                data-motion="item"
+                className="mt-6 block h-1 w-10 rounded-full bg-brand"
+                aria-hidden="true"
+              />
 
-              <h1 className="mt-5 font-serif text-[2.1rem] font-medium leading-[1.05] tracking-tightest text-balance">
+              <h1
+                data-motion="item"
+                className="mt-5 max-w-full font-serif text-display-sm font-medium text-balance [overflow-wrap:anywhere]"
+              >
                 {title}
               </h1>
-              <p className="mt-3 max-w-sm text-sm leading-relaxed text-muted-foreground">
+              <p
+                data-motion="item"
+                className="mt-3 max-w-sm text-sm leading-relaxed text-muted-foreground"
+              >
                 {description}
               </p>
             </div>
 
-            <div className="mt-8 text-left">{children}</div>
+            <div data-motion="item" className="mt-8 text-left">
+              {children}
+            </div>
 
-            <div className="mt-7 border-t border-border pt-5 text-center text-sm leading-relaxed text-muted-foreground">
+            <div
+              data-motion="item"
+              className="mt-8 border-t border-border/70 pt-5 text-center text-sm leading-relaxed text-muted-foreground"
+            >
               {footer}
             </div>
           </div>
+          <p
+            data-motion="item"
+            className="mt-6 text-center font-serif text-sm italic text-muted-foreground"
+          >
+            A quiet place to write, and to be read.
+          </p>
         </div>
       </div>
     </main>

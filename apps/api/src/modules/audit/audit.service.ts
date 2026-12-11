@@ -1,6 +1,16 @@
 import { Injectable } from '@nestjs/common';
-import { and, desc, eq, gte, lt, or, sql, type SQL } from 'drizzle-orm';
-import { AUDIT_ACTIONS, type AuditOutcome, type AuditSeverity, type UserRole } from '@emni/shared';
+import { and, asc, desc, eq, gte, ilike, or, sql, type SQL } from 'drizzle-orm';
+import {
+  AUDIT_ACTIONS,
+  buildPageNumberInfo,
+  pageOffset,
+  parseSort,
+  type AuditOutcome,
+  type AuditSeverity,
+  type ListAuditPageQuery,
+  type PageNumberInfo,
+  type UserRole,
+} from '@emni/shared';
 import { DatabaseService } from '../../database/database.module';
 import { auditLogs, users } from '../../database/schema';
 import { currentRequestId } from '../../common/request-context';
@@ -56,16 +66,10 @@ export class AuditService {
     return this.record({ ...input, actor: null }).catch(() => undefined);
   }
 
-  async list(query: {
-    limit: number;
-    cursor?: string;
-    action?: string;
-    outcome?: 'SUCCESS' | 'FAILURE';
-    severity?: 'INFO' | 'WARN' | 'ERROR';
-    actorId?: string;
-    entityType?: string;
-    days?: number;
-  }) {
+  async list(query: ListAuditPageQuery): Promise<{
+    rows: { log: typeof auditLogs.$inferSelect; actorName: string | null }[];
+    pageInfo: PageNumberInfo;
+  }> {
     const conditions: SQL[] = [];
     if (query.action) conditions.push(eq(auditLogs.action, query.action));
     if (query.outcome) conditions.push(eq(auditLogs.outcome, query.outcome));
@@ -76,30 +80,37 @@ export class AuditService {
       const since = new Date(Date.now() - query.days * 86_400_000);
       conditions.push(gte(auditLogs.createdAt, since));
     }
-    if (query.cursor) {
-      const [createdAt, id] = query.cursor.split('|');
-      if (createdAt && id) {
-        const date = new Date(createdAt);
-        const cursorCondition = or(
-          lt(auditLogs.createdAt, date),
-          and(eq(auditLogs.createdAt, date), lt(auditLogs.id, id)),
-        );
-        if (cursorCondition) conditions.push(cursorCondition);
-      }
+    if (query.q) {
+      const pattern = `%${query.q}%`;
+      const search = or(ilike(auditLogs.action, pattern), ilike(auditLogs.message, pattern));
+      if (search) conditions.push(search);
     }
+    const where = conditions.length ? and(...conditions) : undefined;
+    const sort = parseSort(query.sort, ['createdAt'] as const, {
+      field: 'createdAt',
+      direction: 'desc',
+    });
+    const order = sort.direction === 'asc' ? asc : desc;
 
-    const rows = await this.database.db
-      .select({
-        log: auditLogs,
-        actorName: sql<string | null>`${users.name}`,
-      })
-      .from(auditLogs)
-      .leftJoin(users, eq(users.id, auditLogs.actorId))
-      .where(conditions.length ? and(...conditions) : undefined)
-      .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
-      .limit(query.limit + 1);
+    const [rows, [count]] = await Promise.all([
+      this.database.db
+        .select({
+          log: auditLogs,
+          actorName: sql<string | null>`${users.name}`,
+        })
+        .from(auditLogs)
+        .leftJoin(users, eq(users.id, auditLogs.actorId))
+        .where(where)
+        .orderBy(order(auditLogs.createdAt), order(auditLogs.id))
+        .limit(query.perPage)
+        .offset(pageOffset(query.page, query.perPage)),
+      this.database.db.select({ value: sql<number>`count(*)::int` }).from(auditLogs).where(where),
+    ]);
 
-    return rows;
+    return {
+      rows,
+      pageInfo: buildPageNumberInfo(query.page, query.perPage, Number(count?.value ?? 0)),
+    };
   }
 
   actions(): readonly string[] {

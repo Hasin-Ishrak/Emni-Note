@@ -33,7 +33,7 @@ export class PublishService {
       .trim();
 
     if (!sanitized.trim() || !text) {
-      throw new AppError('JOB_FAILED', 'Note has no publishable content');
+      throw new AppError('NOTE_CONTENT_INVALID', 'Note has no publishable content');
     }
 
     this.logger.info(

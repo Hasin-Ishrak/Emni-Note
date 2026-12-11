@@ -88,13 +88,22 @@ while (polls < 60) {
   }
 }
 
-const jobs = await req('GET', '/queue');
-const queueUsed = jobs.body?.data?.used;
+const jobs = await req('GET', '/queue?page=1&perPage=1');
+const queueUsed = jobs.body?.pageInfo?.total;
+const runs = await req('GET', `/notes/${noteId}/jobs`);
+const run = runs.body?.data?.[0];
 
 console.log('Queue timing');
 console.log('  queue request        ', `${queueMs.toFixed(1)} ms`, `(status ${queued.status})`);
-console.log('  post-all request     ', `${postMs.toFixed(1)} ms`, `(status ${posted.status}, enqueued ${posted.body?.data?.enqueued})`);
+console.log('  post-all request     ', `${postMs.toFixed(1)} ms`, `(status ${posted.status}, added ${posted.body?.data?.added})`);
 console.log('  publish to terminal  ', publishMs === null ? 'timeout' : `${publishMs.toFixed(0)} ms`, `(status ${status}, ${polls} polls)`);
+if (run?.startedAt && run?.finishedAt) {
+  console.log(
+    '  worker time          ',
+    `${new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime()} ms`,
+    `(attempts ${run.attempts})`,
+  );
+}
 console.log('  queue released       ', queueUsed === 0 ? 'yes' : `no (used ${queueUsed})`);
 
 // cleanup

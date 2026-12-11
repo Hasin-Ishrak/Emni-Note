@@ -46,7 +46,7 @@ request; raise it before any real deployment).
 | Role | Email | Password | Notes |
 | --- | --- | --- | --- |
 | ADMIN | `admin@gmail.com` | `1234` | renamed from `admin@emni.dev`, history kept |
-| ADMIN | `moderator@gmail.com` | `1234` | moderator account; RBAC has three roles, so it carries ADMIN rights |
+| MODERATOR | `moderator@gmail.com` | `1234` | writes, approves, declines, hides, unhides; no users, trust, or audit |
 | AUTHOR | `user@gmail.com` | `1234` | renamed from `author@emni.dev`, owns the demo notes |
 | VIEWER | `viewer@emni.dev` | `1234` | read, comment, like, share |
 
@@ -205,14 +205,29 @@ sequenceDiagram
 
 ### Review flow
 
-The publish job ends at `PENDING_REVIEW`. An administrator approves or declines with an **optional**
-message; approving with an empty message is allowed and the author still sees the decision. Review
-messages are private to the author and admins.
+The publish job ends at `PENDING_REVIEW`, unless the writer is **trusted** or is a moderator/admin,
+in which case it goes straight to `PUBLISHED`. A moderator or admin approves or declines with an
+**optional** message. Review messages are private to the author and moderators/admins.
+
+**Trusted authors** (replaces `AUTO_APPROVE`): every approval adds 1 to `users.approved_count`; at
+`TRUST_THRESHOLD` (default 3) the writer becomes `trusted` (audited `user.trusted`, system actor).
+A decline or hide resets `trusted=false, approved_count=0` (audited `user.untrusted`). Admins can
+override with `PATCH /users/:id/trust {trusted}`.
+
+**Hide / unhide**: `POST /moderation/notes/:id/hide {reason?}` and `.../unhide` (moderator/admin).
+Hidden notes vanish from public lists, reads, comments, likes, and shares, and their cache entry is
+purged; the writer still sees them with `hiddenAt` and `hiddenReason`. `GET /moderation/hidden` and
+`GET /moderation/pending` are page based (`?page&perPage&sort=field.dir&q`).
 
 ### Profile
 
 Every signed-in role has a **Profile** page (`/profile`): display name, phone, address, profession,
-bio, free-form details, timezone, and an optional new password. Email is read-only.
+bio, free-form details, street address, city, and country (ISO alpha 2). The timezone is read only:
+the server derives it from city and country with the offline `city-timezones` data (single zone
+countries by country, multi zone countries by city, else the country's most populous city's zone;
+no address means `Asia/Dhaka`). Passwords change through `PATCH /auth/password`
+`{currentPassword, newPassword, confirmPassword}`, which keeps the current session and signs out the
+others. Email is read-only.
 
 ### Audit log
 
@@ -229,30 +244,41 @@ runs on the server and is not written to the admin log.
 
 Keys: `emni:cache:note:{id}`, version `emni:cache:ver:notes:{authorId}`. List endpoints intentionally bypass the cache because cursor pagination makes list keys unstable.
 
-### Recovery cron
+### Post all (drip feed) and crons
 
-Runs every five minutes behind `emni:lock:scheduler:recover` (SET NX PX + Lua release):
+The queue has no size limit. Post all opens a batch (`publish_jobs.batch_id`) for every waiting note but hands only the
+author's first note to BullMQ; when a job completes or finally fails the worker hands over the next one
+(`QueueService.kick`, serialised per author by a Postgres advisory lock). The worker runs 3 jobs at once with a
+limiter of 5 jobs per second. Permanent failures (bad content, bad or missing image, storage credentials) throw
+BullMQ `UnrecoverableError`; transient ones (storage down, rate limited, timeout) retry with exponential backoff.
 
-1. `QUEUED` notes never enqueued (older than 2 min).
-2. `PUBLISHING` notes past `PUBLISH_TIMEOUT_MS` whose BullMQ job is not active.
-3. `FAILED` notes with fewer than 3 attempts.
-4. Prune `audit_logs` older than `AUDIT_RETENTION_DAYS` (default 30).
+Crons (each behind a Redis lock, SET NX PX + Lua release):
 
-Safe across multiple API instances because every mutation re-checks current state and jobs are added with `jobId = noteId`.
+* Every 5 minutes, `emni:lock:scheduler:recover`: `PUBLISHING` notes past `PUBLISH_TIMEOUT_MS` with no active job go
+  back to the front of their chain; chains with waiting runs but nothing live in BullMQ are restarted; `audit_logs`
+  older than `AUDIT_RETENTION_DAYS` are pruned.
+* Every 10 minutes, `emni:lock:scheduler:announce`: live, not hidden notes with `announced_at` null are announced once
+  on `emni:events:public` (`GET /events/public`). Admins can run it now with `POST /moderation/announce-now`.
+* Every hour, `emni:lock:scheduler:media`: images in `emni/tmp` older than 24 hours and attached to no note are deleted.
 
 ## RBAC
 
-| Capability | AUTHOR | VIEWER | ADMIN |
-| --- | :---: | :---: | :---: |
-| Read published notes | ✓ | ✓ | ✓ |
-| Comment / like / share | ✓ | ✓ | ✓ |
-| CRUD own notes | ✓ | | |
-| Queue + post all (max 10) | ✓ | | |
-| Read any note | | | ✓ |
-| Approve / decline with message | | | ✓ |
-| Manage users and roles | | | ✓ |
-| Moderate comments | | | ✓ |
-| Audit log | | | ✓ |
+| Capability | AUTHOR | VIEWER | MODERATOR | ADMIN |
+| --- | :---: | :---: | :---: | :---: |
+| Read published notes | ✓ | ✓ | ✓ | ✓ |
+| Comment / like / share | ✓ | ✓ | ✓ | ✓ |
+| CRUD own notes | ✓ | | ✓ | ✓ |
+| Queue + post all (max 10) | ✓ | | ✓ | ✓ |
+| Own notes skip review | if trusted | | ✓ | ✓ |
+| Read any note | | | ✓ | ✓ |
+| Approve / decline / hide / unhide | | | ✓ | ✓ |
+| Manage users, roles, and trust | | | | ✓ |
+| Moderate comments | | | | ✓ |
+| Audit log | | | | ✓ |
+
+Admin tables (`GET /users`, `GET /audit`, `GET /moderation/pending`, `GET /moderation/hidden`) use page
+based pagination and return `{data, pageInfo: {page, perPage, total, pageCount}}`. The public feed keeps
+cursor pagination.
 
 Anonymous visitors can read published notes and share them; commenting, liking, and dashboard access require a session.
 
@@ -261,7 +287,7 @@ Anonymous visitors can read published notes and share them; commenting, liking, 
 `packages/shared/src/messages.ts` is the single source of truth. Every API error returns:
 
 ```json
-{ "error": { "code": "QUEUE_FULL", "userMessage": "Your queue is full (10 of 10)...", "hint": "...", "requestId": "..." } }
+{ "error": { "code": "ATTACHMENT_TOO_LARGE", "userMessage": "This image is larger than 5 MB.", "hint": "Try a smaller image.", "requestId": "..." } }
 ```
 
 Every successful mutation can return `notice: { code, tone, text }`, which the web app shows as a toast. The admin audit log stores the operator-facing sentence and the same `requestId`, so a UI message can be traced to a server log line.
@@ -292,11 +318,12 @@ See `.env.example`. Notable flags:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `AUTO_APPROVE` | `false` | job ends at `PENDING_REVIEW`; `true` publishes immediately |
+| `TRUST_THRESHOLD` | `3` | approvals before a writer is trusted and skips review (validated at boot, whole number 1..1000) |
 | `SCHEDULER_ENABLED` | `true` | recovery cron on/off |
 | `PUBLISH_SIMULATED_MS` | `1200` | simulated publish duration |
-| `PUBLISH_TIMEOUT_MS` | `600000` | stuck `PUBLISHING` threshold |
-| `QUEUE_CAPACITY` | `10` | hard queue cap |
+| `PUBLISH_TIMEOUT_MS` | `600000` | stuck `PUBLISHING` threshold for the recovery cron |
+| `PUBLISH_JOB_TIMEOUT_MS` | `120000` | one publish attempt fails with `PUBLISH_TIMEOUT` (then retries) after this |
+| `CLOUDINARY_*` | empty | image storage; empty turns images off (`MEDIA_NOT_CONFIGURED`), plain notes still work |
 | `AUDIT_RETENTION_DAYS` | `30` | audit prune window |
 | `CACHE_ENABLED` | `true` | DAILY cache toggle |
 

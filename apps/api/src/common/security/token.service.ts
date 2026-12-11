@@ -41,12 +41,14 @@ export class TokenService {
   }
 
   signAccess(userId: string, role: UserRole): string {
-    const now = Math.floor(Date.now() / 1000);
+    const nowMs = Date.now();
+    const now = Math.floor(nowMs / 1000);
     const payload: JwtUser = {
       sub: userId,
       role,
       typ: 'access',
       iat: now,
+      iatMs: nowMs,
       exp: now + this.accessTtl,
     };
     return this.sign(payload, this.accessSecret);

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, eq, gt, or, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, or, type SQL } from 'drizzle-orm';
 import {
   buildPageInfo,
   decodeCursor,
@@ -147,7 +147,7 @@ export class CommentsService {
     const [note] = await this.database.db
       .select({ id: notes.id })
       .from(notes)
-      .where(and(eq(notes.id, noteId), eq(notes.status, 'PUBLISHED')))
+      .where(and(eq(notes.id, noteId), eq(notes.status, 'PUBLISHED'), isNull(notes.hiddenAt)))
       .limit(1);
     if (!note) throw new AppError('NOT_FOUND');
   }

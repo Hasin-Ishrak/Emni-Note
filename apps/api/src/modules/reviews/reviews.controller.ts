@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import {
+  MODERATION_ROLES,
   idSchema,
   listCommentsQuerySchema,
   listNotesQuerySchema,
@@ -23,8 +24,9 @@ import { ReviewNoticeGuard } from './review-notice.guard';
 export class ReviewsController {
   constructor(private readonly reviews: ReviewsService) {}
 
+  /** @deprecated Cursor list kept for older clients. Use `GET /moderation/pending`. */
   @Get('reviews/pending')
-  @Roles('ADMIN')
+  @Roles(...MODERATION_ROLES)
   listPending(
     @Query(new ZodValidationPipe(listNotesQuerySchema)) query: ListNotesQuery,
   ): Promise<{ items: NoteSummaryDto[]; pageInfo: PageInfo }> {
@@ -41,7 +43,7 @@ export class ReviewsController {
   }
 
   @Post('notes/:id/review')
-  @Roles('ADMIN')
+  @Roles(...MODERATION_ROLES)
   @UseGuards(ReviewNoticeGuard)
   @Notice('NOTE_APPROVED')
   review(

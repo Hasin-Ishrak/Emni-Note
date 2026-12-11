@@ -1,38 +1,52 @@
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  HttpCode,
-  Param,
-  Patch,
-  Post,
-  UseGuards,
-} from '@nestjs/common';
-import {
+  WRITER_ROLES,
   idParamSchema,
+  idSchema,
+  listQueueQuerySchema,
+  moveQueueItemSchema,
   reorderQueueSchema,
+  type ListQueueQuery,
+  type MoveQueueItemInput,
+  type PagedResult,
+  type PostAllResultDto,
+  type QueueBatchDto,
+  type QueueMoveResultDto,
+  type QueueRowDto,
+  type QueueSnapshotDto,
   type ReorderQueueInput,
 } from '@emni/shared';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Notice } from '../../common/decorators/notice.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
-import { AuthGuard } from '../../common/guards/auth.guard';
-import { RolesGuard } from '../../common/guards/roles.guard';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import type { AuthenticatedUser } from '../../common/auth.types';
 import { QueueService } from './queue.service';
-import type { QueueView } from './queue-snapshot';
 
 @Controller()
-@UseGuards(AuthGuard, RolesGuard)
-@Roles('AUTHOR')
+@Roles(...WRITER_ROLES)
 export class QueueController {
   constructor(private readonly queue: QueueService) {}
 
+  /** Page based queue table, in queue order. */
   @Get('queue')
-  getQueue(@CurrentUser() user: AuthenticatedUser): Promise<QueueView> {
-    return this.queue.getQueue(user.id);
+  list(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query(new ZodValidationPipe(listQueueQuerySchema)) query: ListQueueQuery,
+  ): Promise<PagedResult<QueueRowDto>> {
+    return this.queue.listQueue(user.id, query);
+  }
+
+  /** Same payload as the SSE snapshot event. */
+  @Get('queue/snapshot')
+  snapshot(@CurrentUser() user: AuthenticatedUser): Promise<QueueSnapshotDto> {
+    return this.queue.getSnapshot(user.id);
+  }
+
+  /** The running or most recent Post all batch; `data` is null when there never was one. */
+  @Get('queue/batch')
+  async batch(@CurrentUser() user: AuthenticatedUser): Promise<{ batch: QueueBatchDto | null }> {
+    return { batch: await this.queue.getBatch(user.id) };
   }
 
   @Post('notes/:id/queue')
@@ -54,6 +68,28 @@ export class QueueController {
     return this.queue.removeFromQueue(params.id, user);
   }
 
+  /** Sends a failed note again (Retry action). */
+  @Post('notes/:id/retry')
+  @HttpCode(202)
+  @Notice('NOTE_RETRIED')
+  retry(
+    @Param(new ZodValidationPipe(idParamSchema)) params: { id: string },
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<PostAllResultDto> {
+    return this.queue.retryNote(params.id, user);
+  }
+
+  @Patch('queue/:noteId/position')
+  @Notice('QUEUE_MOVED')
+  move(
+    @Param('noteId', new ZodValidationPipe(idSchema)) noteId: string,
+    @Body(new ZodValidationPipe(moveQueueItemSchema)) body: MoveQueueItemInput,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<QueueMoveResultDto> {
+    return this.queue.move(noteId, body, user);
+  }
+
+  /** @deprecated Use PATCH /queue/:noteId/position. */
   @Patch('queue/reorder')
   @Notice('QUEUE_REORDERED')
   reorder(
@@ -66,7 +102,7 @@ export class QueueController {
   @Post('queue/post-all')
   @HttpCode(202)
   @Notice('QUEUE_POSTED')
-  postAll(@CurrentUser() user: AuthenticatedUser) {
+  postAll(@CurrentUser() user: AuthenticatedUser): Promise<PostAllResultDto> {
     return this.queue.postAll(user);
   }
 }

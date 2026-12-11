@@ -4,8 +4,7 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { SSE_EVENTS, redisKeys, type QueueSnapshotDto } from '@emni/shared';
+import { SSE_EVENTS, canModerate, redisKeys, type NotesAnnouncedEvent, type QueueSnapshotDto } from '@emni/shared';
 import type { MessageEvent } from '@nestjs/common';
 import type { Logger } from 'pino';
 import { Observable } from 'rxjs';
@@ -14,11 +13,13 @@ import { LOGGER } from '../../common/logger';
 import { RedisService } from '../../common/redis/redis.module';
 import { DatabaseService } from '../../database/database.module';
 import type { AuthenticatedUser } from '../../common/auth.types';
-import { loadQueueSnapshot, resolveQueueCapacity } from '../queue/queue-snapshot';
+import { loadQueueSnapshot } from '../queue/queue-snapshot';
 
 const EVENTS_LOG_TTL_SECONDS = 3_600;
 const EVENTS_LOG_MAX_LENGTH = 99;
 const HEARTBEAT_MS = 15_000;
+const PUBLIC_LOG_MAX_LENGTH = 49;
+const PUBLIC_LOG_TTL_SECONDS = 7 * 86_400;
 
 export interface SerializedEvent {
   id: string;
@@ -35,7 +36,6 @@ type ChannelListener = (raw: string) => void;
  */
 @Injectable()
 export class EventsService implements EventBusPort, OnModuleInit, OnModuleDestroy {
-  private readonly capacity: number;
   private readonly listeners = new Map<string, Set<ChannelListener>>();
   private lastEventTimestamp = 0;
   private eventCounter = 0;
@@ -43,11 +43,8 @@ export class EventsService implements EventBusPort, OnModuleInit, OnModuleDestro
   constructor(
     private readonly database: DatabaseService,
     private readonly redis: RedisService,
-    config: ConfigService,
     @Inject(LOGGER) private readonly logger: Logger,
-  ) {
-    this.capacity = resolveQueueCapacity(config);
-  }
+  ) {}
 
   onModuleInit(): void {
     this.redis.subscriber.on('message', this.onRedisMessage);
@@ -101,6 +98,68 @@ export class EventsService implements EventBusPort, OnModuleInit, OnModuleDestro
     }
   }
 
+  /**
+   * Broadcasts on the global public channel (`GET /events/public`) and keeps the last
+   * announcements in a capped list for the notification bell.
+   */
+  async publishToPublic(input: AuthorEvent): Promise<void> {
+    const raw = JSON.stringify(this.envelope(input));
+    try {
+      await this.redis.client
+        .multi()
+        .lpush(redisKeys.publicLog, raw)
+        .ltrim(redisKeys.publicLog, 0, PUBLIC_LOG_MAX_LENGTH)
+        .expire(redisKeys.publicLog, PUBLIC_LOG_TTL_SECONDS)
+        .publish(redisKeys.publicChannel, raw)
+        .exec();
+    } catch (error) {
+      this.logger.error(
+        { event: 'redis.command.failed', op: 'events.publish_public', err: this.describe(error) },
+        'Failed to publish public event',
+      );
+    }
+  }
+
+  /** Recent public announcements, newest first. */
+  async recentPublic(limit = 20): Promise<Array<NotesAnnouncedEvent & { id: string }>> {
+    try {
+      const raw = await this.redis.client.lrange(redisKeys.publicLog, 0, Math.max(0, limit - 1));
+      return raw
+        .map((entry) => this.parse(entry))
+        .filter((event): event is SerializedEvent => event !== null)
+        .map((event) => ({ ...(event.payload as unknown as NotesAnnouncedEvent), id: event.id }));
+    } catch (error) {
+      this.logger.error(
+        { event: 'redis.command.failed', op: 'events.public_recent', err: this.describe(error) },
+        'Failed to read public announcements',
+      );
+      return [];
+    }
+  }
+
+  /** Global stream for every signed in role: `ready`, then `notes.announced` events. */
+  streamPublic(): Observable<MessageEvent> {
+    return new Observable<MessageEvent>((subscriber) => {
+      let closed = false;
+      const onMessage: ChannelListener = (raw) => {
+        const event = this.parse(raw);
+        if (!event || closed) return;
+        subscriber.next({ id: event.id, type: event.event, data: event.payload });
+      };
+      this.subscribe(redisKeys.publicChannel, onMessage);
+      subscriber.next({ type: SSE_EVENTS.ready, retry: 3000, data: { at: new Date().toISOString() } });
+      const heartbeat = setInterval(() => {
+        if (closed) return;
+        subscriber.next({ type: 'heartbeat', data: { at: new Date().toISOString() } });
+      }, HEARTBEAT_MS);
+      return () => {
+        closed = true;
+        clearInterval(heartbeat);
+        this.unsubscribe(redisKeys.publicChannel, onMessage);
+      };
+    });
+  }
+
   stream(user: AuthenticatedUser, lastEventId?: string): Observable<MessageEvent> {
     return new Observable<MessageEvent>((subscriber) => {
       let closed = false;
@@ -109,7 +168,7 @@ export class EventsService implements EventBusPort, OnModuleInit, OnModuleDestro
       const seen = new Set<string>();
 
       const channels =
-        user.role === 'ADMIN'
+        canModerate(user.role)
           ? [redisKeys.authorChannel(user.id), redisKeys.adminChannel]
           : [redisKeys.authorChannel(user.id)];
 
@@ -136,13 +195,13 @@ export class EventsService implements EventBusPort, OnModuleInit, OnModuleDestro
       void (async () => {
         let snapshot: QueueSnapshotDto;
         try {
-          snapshot = await loadQueueSnapshot(this.database, user.id, this.capacity);
+          snapshot = await loadQueueSnapshot(this.database.db, user.id);
         } catch (error) {
           this.logger.error(
             { event: 'db.query.failed', op: 'events.snapshot', userId: user.id, err: this.describe(error) },
             'Queue snapshot query failed for SSE stream',
           );
-          snapshot = { slots: [], used: 0, capacity: this.capacity };
+          snapshot = { slots: [], used: 0, waiting: 0, sending: 0, capacity: 0, batch: null };
         }
         if (closed) return;
 

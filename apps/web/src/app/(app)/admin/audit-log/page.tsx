@@ -1,323 +1,212 @@
 'use client';
 
-import { Suspense, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { Suspense, useMemo } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ScrollText, Search } from 'lucide-react';
+import type { ColumnDef } from '@tanstack/react-table';
+import { ScrollText } from 'lucide-react';
+import { AUDIT_OUTCOMES, AUDIT_SEVERITIES, type AuditLogDto } from '@emni/shared';
+import { getAuditPage } from '@/lib/api';
+import { formatDate, formatDateTime } from '@/lib/format';
+import { auditOutcomeLabel, auditSeverityLabel, roleLabel } from '@/lib/labels';
 import {
-  AUDIT_ACTIONS,
-  AUDIT_OUTCOMES,
-  type AuditOutcome,
-} from '@emni/shared';
-import { getAuditLog } from '@/lib/api';
-import { queryKeys } from '@/lib/query-keys';
-import { useCursorPager } from '@/lib/use-cursor-pager';
-import { formatDateTime } from '@/lib/format';
+  DataTable,
+  DataTableColumnHeader,
+  DataTableSkeleton,
+  DataTableToolbar,
+  DataTableTruncate,
+  toApiParams,
+  useDataTable,
+  useDataTableQuery,
+} from '@/components/data-table';
 import { PageHeader } from '@/components/page-header';
 import { QueryError } from '@/components/query-error';
-import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
-import { EmptyState } from '@/components/ui/empty-state';
 import { Badge } from '@/components/ui/badge';
-import { Pagination } from '@/components/ui/pagination';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+  AUDIT_ACTION_OPTIONS,
+  HIDDEN_AUDIT_ACTIONS,
+  auditActionLabel,
+  auditSentence,
+} from './_lib/sentences';
 
-const DAY_OPTIONS = [7, 30, 90, 365] as const;
+const DEFAULT_SORTING = [{ id: 'createdAt', desc: true }];
 
-const ACTION_LABELS: Record<string, string> = {
-  'auth.register': 'Opened an account',
-  'auth.login': 'Signed in',
-  'auth.login_failed': 'A sign in failed',
-  'auth.logout': 'Signed out',
-  'user.role_changed': 'Changed a role',
-  'user.deleted': 'Deleted an account',
-  'user.profile_updated': 'Updated a profile',
-  'note.created': 'Wrote a note',
-  'note.updated': 'Edited a note',
-  'note.deleted': 'Deleted a note',
-  'note.queued': 'Queued a note',
-  'note.dequeued': 'Removed a note from the queue',
-  'queue.reordered': 'Reordered the queue',
-  'queue.post_all': 'Started publishing',
-  'queue.recovered': 'Recovered the queue',
-  'note.reviewed': 'Reviewed a note',
-  'note.published': 'Published a note',
-  'note.auto_approved': 'Published a note',
-  'note.publish_failed': 'A note failed to publish',
-  'comment.created': 'Commented',
-  'comment.deleted': 'Removed a comment',
-  'note.liked': 'Liked a note',
-  'note.shared': 'Shared a note',
-  'http.error': 'Something failed',
-};
+const DAY_OPTIONS = [
+  { value: '1', label: 'Last day' },
+  { value: '7', label: 'Last 7 days' },
+  { value: '30', label: 'Last 30 days' },
+  { value: '90', label: 'Last 90 days' },
+  { value: '365', label: 'Last year' },
+];
 
-const HIDDEN_ACTIONS = new Set<string>(['audit.pruned']);
+const SEVERITY_VARIANT = {
+  INFO: 'muted',
+  WARN: 'warning',
+  ERROR: 'destructive',
+} as const;
 
-const ROLE_LABELS: Record<string, string> = {
-  ADMIN: 'Administrator',
-  AUTHOR: 'Author',
-  VIEWER: 'Reader',
-};
+const columns: ColumnDef<AuditLogDto, unknown>[] = [
+  {
+    accessorKey: 'createdAt',
+    header: ({ column }) => <DataTableColumnHeader column={column} title="When" />,
+    meta: { label: 'When', className: 'whitespace-nowrap' },
+    enableHiding: false,
+    size: 180,
+    cell: ({ row }) => (
+      <time
+        dateTime={row.original.createdAt}
+        title={formatDateTime(row.original.createdAt)}
+        className="text-sm tabular text-muted-foreground"
+      >
+        {formatDateTime(row.original.createdAt)}
+      </time>
+    ),
+  },
+  {
+    accessorKey: 'action',
+    header: ({ column }) => <DataTableColumnHeader column={column} title="What happened" />,
+    enableSorting: false,
+    enableHiding: false,
+    meta: { label: 'Action', variant: 'select', options: AUDIT_ACTION_OPTIONS },
+    cell: ({ row }) => {
+      const entry = row.original;
+      const sentence = auditSentence(entry);
+      return (
+        <div className="min-w-0 space-y-0.5">
+          <DataTableTruncate text={sentence} maxWidth="34rem" lines={2} className="text-sm" />
+          <p className="text-2xs text-muted-foreground">
+            {auditActionLabel(entry.action)}
+            {entry.actorRole ? ` · ${roleLabel(entry.actorRole)}` : ''}
+          </p>
+        </div>
+      );
+    },
+  },
+  {
+    accessorKey: 'outcome',
+    header: ({ column }) => <DataTableColumnHeader column={column} title="Outcome" />,
+    enableSorting: false,
+    meta: {
+      label: 'Outcome',
+      variant: 'select',
+      options: AUDIT_OUTCOMES.map((value) => ({ value, label: auditOutcomeLabel(value) })),
+    },
+    cell: ({ row }) => (
+      <Badge variant={row.original.outcome === 'SUCCESS' ? 'success' : 'destructive'}>
+        {auditOutcomeLabel(row.original.outcome)}
+      </Badge>
+    ),
+  },
+  {
+    accessorKey: 'severity',
+    header: ({ column }) => <DataTableColumnHeader column={column} title="Severity" />,
+    enableSorting: false,
+    meta: {
+      label: 'Severity',
+      variant: 'select',
+      options: AUDIT_SEVERITIES.map((value) => ({ value, label: auditSeverityLabel(value) })),
+    },
+    cell: ({ row }) => (
+      <Badge variant={SEVERITY_VARIANT[row.original.severity]}>
+        {auditSeverityLabel(row.original.severity)}
+      </Badge>
+    ),
+  },
+  {
+    accessorKey: 'message',
+    header: ({ column }) => <DataTableColumnHeader column={column} title="Detail" />,
+    enableSorting: false,
+    meta: { label: 'Detail' },
+    cell: ({ row }) => (
+      <DataTableTruncate
+        text={row.original.message}
+        maxWidth="20rem"
+        className="text-sm text-muted-foreground"
+        fallback="No detail"
+      />
+    ),
+  },
+  {
+    // Filter only: the time window. Never shown as a column.
+    id: 'days',
+    accessorFn: () => null,
+    enableSorting: false,
+    enableHiding: false,
+    header: () => null,
+    cell: () => null,
+    meta: { label: 'Time', variant: 'select', options: DAY_OPTIONS },
+  },
+];
 
-function humanizeAction(action: string): string {
-  const known = ACTION_LABELS[action];
-  if (known) return known;
-  const words = (action.split('.').pop() ?? action).replace(/[_-]+/g, ' ').trim();
-  if (!words) return action;
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-const ACTION_OPTIONS = AUDIT_ACTIONS.filter((action) => !HIDDEN_ACTIONS.has(action)).map(
-  (action) => ({ value: action, label: humanizeAction(action) }),
-);
-
-function outcomeVariant(outcome: AuditOutcome) {
-  return outcome === 'SUCCESS' ? ('success' as const) : ('destructive' as const);
-}
-
-function AuditContent() {
-  const searchParams = useSearchParams();
-  const pager = useCursorPager({ defaultLimit: 50 });
-
-  const initialOutcome = searchParams.get('outcome') as AuditOutcome | null;
-  const initialAction = searchParams.get('action') ?? 'ALL';
-  const parsedDays = Number.parseInt(searchParams.get('days') ?? '30', 10);
-
-  const [action, setAction] = useState(() =>
-    ACTION_OPTIONS.some((option) => option.value === initialAction) ? initialAction : 'ALL',
-  );
-  const [outcome, setOutcome] = useState<AuditOutcome | 'ALL'>(
-    initialOutcome && AUDIT_OUTCOMES.includes(initialOutcome) ? initialOutcome : 'ALL',
-  );
-  const [days, setDays] = useState<number>(
-    DAY_OPTIONS.includes(parsedDays as (typeof DAY_OPTIONS)[number]) ? parsedDays : 30,
-  );
-  const didMount = useRef(false);
-
-  const { updateQuery } = pager;
-
-  useEffect(() => {
-    if (!didMount.current) {
-      didMount.current = true;
-      return;
-    }
-    updateQuery({
-      action: action === 'ALL' ? null : action,
-      outcome: outcome === 'ALL' ? null : outcome,
-      days: days === 30 ? null : String(days),
-    });
-  }, [action, outcome, days, updateQuery]);
-
-  const params = {
-    limit: pager.limit,
-    cursor: pager.cursor,
-    action: action === 'ALL' ? undefined : action,
-    outcome: outcome === 'ALL' ? undefined : outcome,
-    days,
-  };
-
-  const auditQuery = useQuery({
-    queryKey: queryKeys.audit(params),
-    queryFn: ({ signal }) => getAuditLog(params, signal),
+function AuditTable() {
+  const query = useDataTableQuery({ columns, defaultSorting: DEFAULT_SORTING });
+  const list = useQuery({
+    queryKey: ['audit', 'page', query],
+    queryFn: ({ signal }) => getAuditPage(toApiParams(query), signal),
     placeholderData: keepPreviousData,
   });
 
-  const items = (auditQuery.data?.items ?? []).filter(
-    (entry) => !HIDDEN_ACTIONS.has(entry.action),
+  const rows = useMemo(
+    () => (list.data?.data ?? []).filter((entry) => !HIDDEN_AUDIT_ACTIONS.has(entry.action)),
+    [list.data],
   );
-  const hasFilters = action !== 'ALL' || outcome !== 'ALL' || days !== 30;
 
-  const clearFilters = () => {
-    setAction('ALL');
-    setOutcome('ALL');
-    setDays(30);
-  };
+  const { table } = useDataTable({
+    columns,
+    defaultSorting: DEFAULT_SORTING,
+    data: rows,
+    pageInfo: list.data?.pageInfo,
+    enableRowSelection: false,
+    initialColumnVisibility: { days: false },
+    getRowId: (row) => row.id,
+  });
 
+  if (list.isError && !list.data) {
+    return <QueryError error={list.error} onRetry={() => void list.refetch()} />;
+  }
+  if (list.isPending) {
+    return <DataTableSkeleton columnCount={5} filterCount={4} />;
+  }
+
+  const oldest = rows.at(-1)?.createdAt;
+
+  return (
+    <DataTable
+      table={table}
+      isFetching={list.isFetching}
+      noun={['entry', 'entries']}
+      empty={
+        <div className="mx-auto max-w-sm space-y-1">
+          <ScrollText className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
+          <p className="font-serif text-lg font-medium">A quiet stretch.</p>
+          <p className="text-sm text-muted-foreground">
+            Nothing matches these filters. Try a wider time window.
+          </p>
+        </div>
+      }
+    >
+      <DataTableToolbar table={table} searchPlaceholder="Search the log…">
+        {oldest && (
+          <span className="hidden text-2xs text-muted-foreground md:inline">
+            This page reaches back to {formatDate(oldest)}
+          </span>
+        )}
+      </DataTableToolbar>
+    </DataTable>
+  );
+}
+
+export default function AuditLogPage() {
   return (
     <div>
       <PageHeader
         label="Administration"
         title="Audit log."
-        description="A plain record of who did what and when."
+        description="A calm record of what happened on the desk and who did it, newest first."
       />
-
-      <div className="flex flex-col gap-3 border-b border-border pb-5">
-        <div className="flex flex-wrap items-center gap-2">
-          <Select value={action} onValueChange={setAction}>
-            <SelectTrigger className="w-[15rem]" aria-label="Filter by action">
-              <SelectValue placeholder="All actions" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ALL">All actions</SelectItem>
-              {ACTION_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Select
-            value={outcome}
-            onValueChange={(value) => setOutcome(value as AuditOutcome | 'ALL')}
-          >
-            <SelectTrigger className="w-[9.5rem]" aria-label="Filter by outcome">
-              <SelectValue placeholder="All outcomes" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ALL">All outcomes</SelectItem>
-              <SelectItem value="SUCCESS">Success</SelectItem>
-              <SelectItem value="FAILURE">Failure</SelectItem>
-            </SelectContent>
-          </Select>
-
-          <Select value={String(days)} onValueChange={(value) => setDays(Number(value))}>
-            <SelectTrigger className="w-[8.5rem]" aria-label="Filter by time range">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {DAY_OPTIONS.map((option) => (
-                <SelectItem key={option} value={String(option)}>
-                  Last {option} days
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          {hasFilters && (
-            <Button variant="ghost" size="sm" onClick={clearFilters}>
-              Clear
-            </Button>
-          )}
-        </div>
-      </div>
-
-      <div className="mt-1" aria-busy={auditQuery.isFetching}>
-        {auditQuery.isPending && (
-          <div className="space-y-3 py-6" aria-hidden="true">
-            {Array.from({ length: 8 }).map((_, index) => (
-              <Skeleton key={index} className="h-12 w-full" />
-            ))}
-          </div>
-        )}
-
-        {auditQuery.isError && !auditQuery.isPending && (
-          <QueryError
-            error={auditQuery.error}
-            onRetry={() => void auditQuery.refetch()}
-            className="my-6"
-          />
-        )}
-
-        {!auditQuery.isPending && !auditQuery.isError && items.length === 0 && (
-          <EmptyState
-            icon={hasFilters ? Search : ScrollText}
-            title={hasFilters ? 'No entries match.' : 'No activity yet.'}
-            description={
-              hasFilters
-                ? 'Try a wider time range or a different action or outcome.'
-                : 'Entries appear here as people sign in, write, and publish.'
-            }
-            className="my-6"
-            action={
-              hasFilters ? (
-                <Button variant="outline" onClick={clearFilters}>
-                  Clear filters
-                </Button>
-              ) : undefined
-            }
-          />
-        )}
-
-        {!auditQuery.isPending && !auditQuery.isError && items.length > 0 && (
-          <>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-[9.5rem]">When</TableHead>
-                  <TableHead className="w-[10rem]">Actor</TableHead>
-                  <TableHead>Action</TableHead>
-                  <TableHead className="w-[7rem]">Outcome</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {items.map((entry) => (
-                  <TableRow key={entry.id}>
-                    <TableCell className="text-xs text-muted-foreground">
-                      <time dateTime={entry.createdAt}>{formatDateTime(entry.createdAt)}</time>
-                    </TableCell>
-                    <TableCell>
-                      <span className="text-sm">{entry.actorName ?? 'System'}</span>
-                      {entry.actorRole && (
-                        <span className="block text-2xs text-muted-foreground">
-                          {ROLE_LABELS[entry.actorRole] ?? entry.actorRole}
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <span className="text-sm font-medium">{humanizeAction(entry.action)}</span>
-                      {entry.message && (
-                        <span className="mt-0.5 block max-w-md break-words text-2xs text-muted-foreground">
-                          {entry.message}
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={outcomeVariant(entry.outcome)}>
-                        {entry.outcome === 'SUCCESS' ? 'Success' : 'Failure'}
-                      </Badge>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-
-            <Pagination
-              page={pager.page}
-              pageSize={pager.limit}
-              pageSizeOptions={[20, 50, 100]}
-              canPrev={pager.canPrev}
-              canNext={auditQuery.data?.pageInfo.hasNext ?? false}
-              onPrev={pager.prev}
-              onNext={() => pager.next(auditQuery.data?.pageInfo.nextCursor ?? null)}
-              onPageSize={pager.setLimit}
-              disabled={auditQuery.isFetching}
-              itemLabel="Entries"
-              className="mt-6"
-            />
-          </>
-        )}
-      </div>
+      <Suspense fallback={<Skeleton className="h-96 w-full rounded-xl" />}>
+        <AuditTable />
+      </Suspense>
     </div>
-  );
-}
-
-export default function AdminAuditLogPage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="space-y-4">
-          <Skeleton className="h-10 w-56" />
-          <Skeleton className="h-20 w-full" />
-          <Skeleton className="h-64 w-full" />
-        </div>
-      }
-    >
-      <AuditContent />
-    </Suspense>
   );
 }

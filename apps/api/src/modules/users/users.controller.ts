@@ -11,12 +11,14 @@ import {
 } from '@nestjs/common';
 import {
   idSchema,
-  listUsersQuerySchema,
+  listUsersPageQuerySchema,
   updateRoleSchema,
-  type ListUsersQuery,
-  type PageInfo,
+  updateTrustSchema,
+  type ListUsersPageQuery,
+  type PagedResult,
   type PublicUserDto,
   type UpdateRoleInput,
+  type UpdateTrustInput,
 } from '@emni/shared';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Notice } from '../../common/decorators/notice.decorator';
@@ -32,8 +34,8 @@ export class UsersController {
 
   @Get()
   list(
-    @Query(new ZodValidationPipe(listUsersQuerySchema)) query: ListUsersQuery,
-  ): Promise<{ items: PublicUserDto[]; pageInfo: PageInfo }> {
+    @Query(new ZodValidationPipe(listUsersPageQuerySchema)) query: ListUsersPageQuery,
+  ): Promise<PagedResult<PublicUserDto>> {
     return this.users.list(query);
   }
 
@@ -45,6 +47,16 @@ export class UsersController {
     @Body(new ZodValidationPipe(updateRoleSchema)) body: UpdateRoleInput,
   ): Promise<PublicUserDto> {
     return this.users.updateRole(actor, id, body);
+  }
+
+  @Patch(':id/trust')
+  @Notice('TRUST_UPDATED')
+  updateTrust(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id', new ZodValidationPipe(idSchema)) id: string,
+    @Body(new ZodValidationPipe(updateTrustSchema)) body: UpdateTrustInput,
+  ): Promise<PublicUserDto> {
+    return this.users.setTrust(actor, id, body.trusted);
   }
 
   @Delete(':id')

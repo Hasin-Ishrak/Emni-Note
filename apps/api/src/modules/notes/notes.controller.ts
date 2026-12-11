@@ -11,13 +11,19 @@ import {
   Query,
 } from '@nestjs/common';
 import {
+  WRITER_ROLES,
   createNoteSchema,
   idSchema,
+  listMyNotesQuerySchema,
   listNotesQuerySchema,
   listPublicNotesQuerySchema,
   updateNoteSchema,
   type CreateNoteInput,
+  type ListMyNotesQuery,
   type ListNotesQuery,
+  type MyNoteCountsDto,
+  type PagedResult,
+  type PublishRunDto,
   type ListPublicNotesQuery,
   type NoteDto,
   type NoteSummaryDto,
@@ -37,7 +43,7 @@ export class NotesController {
   constructor(private readonly notes: NotesService) {}
 
   @Post()
-  @Roles('AUTHOR')
+  @Roles(...WRITER_ROLES)
   @Notice('NOTE_CREATED')
   create(
     @CurrentUser() author: AuthenticatedUser,
@@ -52,6 +58,20 @@ export class NotesController {
     @Query(new ZodValidationPipe(listNotesQuerySchema)) query: ListNotesQuery,
   ): Promise<{ items: NoteSummaryDto[]; pageInfo: PageInfo }> {
     return this.notes.listMine(author, query);
+  }
+
+  /** "My posts" log: `?page&perPage&sort&q&status&category&hidden`. */
+  @Get('mine')
+  listMinePaged(
+    @CurrentUser() author: AuthenticatedUser,
+    @Query(new ZodValidationPipe(listMyNotesQuerySchema)) query: ListMyNotesQuery,
+  ): Promise<PagedResult<NoteSummaryDto>> {
+    return this.notes.listMinePaged(author, query);
+  }
+
+  @Get('mine/counts')
+  countMine(@CurrentUser() author: AuthenticatedUser): Promise<MyNoteCountsDto> {
+    return this.notes.countMine(author);
   }
 
   @Public()
@@ -77,6 +97,14 @@ export class NotesController {
     @Param('id', new ZodValidationPipe(idSchema)) id: string,
   ): Promise<NoteDto> {
     return this.notes.get(user, id);
+  }
+
+  @Get(':id/jobs')
+  jobs(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ZodValidationPipe(idSchema)) id: string,
+  ): Promise<PublishRunDto[]> {
+    return this.notes.listJobs(user, id);
   }
 
   @Patch(':id')

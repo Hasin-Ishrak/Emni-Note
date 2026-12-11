@@ -5,17 +5,20 @@ import {
   type ApiNotice,
   type ApiSuccess,
   type AuditLogDto,
+  type ChangePasswordInput,
   type CommentDto,
   type CreateNoteInput,
-  type ListAuditQuery,
+  type HiddenNoteDto,
   type ListCommentsQuery,
   type ListNotesQuery,
   type ListPublicNotesQuery,
-  type ListUsersQuery,
   type LoginInput,
+  type ModerationResultDto,
   type NoteDto,
   type NoteSummaryDto,
   type PageInfo,
+  type PageNumberInfo,
+  type PasswordChangedDto,
   type PublicUserDto,
   type QueueSnapshotDto,
   type RegisterInput,
@@ -108,7 +111,8 @@ export interface FieldErrors {
 }
 
 export function fieldErrorsFrom(error: unknown): FieldErrors | null {
-  if (!isApiError(error) || typeof error.details !== 'object' || error.details === null) return null;
+  if (!isApiError(error) || typeof error.details !== 'object' || error.details === null)
+    return null;
   const details = error.details as { formErrors?: unknown; fieldErrors?: unknown };
   const formErrors = Array.isArray(details.formErrors)
     ? details.formErrors.filter((item): item is string => typeof item === 'string')
@@ -483,7 +487,10 @@ export async function unlikeNote(noteId: string): Promise<void> {
   await request<unknown>(`/notes/${noteId}/likes`, { method: 'DELETE' });
 }
 
-export async function recordShare(noteId: string, channel: ShareChannel): Promise<ApiNotice | undefined> {
+export async function recordShare(
+  noteId: string,
+  channel: ShareChannel,
+): Promise<ApiNotice | undefined> {
   const res = await request<unknown>(`/notes/${noteId}/shares`, {
     method: 'POST',
     body: { channel },
@@ -492,44 +499,65 @@ export async function recordShare(noteId: string, channel: ShareChannel): Promis
 }
 
 /* -------------------------------------------------------------------------- */
-/* Reviews                                                                     */
+/* Account, people, audit and moderation (round 2: page based tables)          */
 /* -------------------------------------------------------------------------- */
 
-export async function getPendingReviews(
-  params: { limit?: number; cursor?: string },
-  signal?: AbortSignal,
-): Promise<{ items: NoteSummaryDto[]; pageInfo: PageInfo }> {
-  const res = await request<NoteSummaryDto[]>('/reviews/pending', {
-    query: { limit: params.limit, cursor: params.cursor },
-    signal,
-  });
-  return { items: res.data, pageInfo: res.pageInfo ?? emptyPage };
+/** Rows plus page info, the shape the data table kit reads. */
+export interface PagedList<T> {
+  data: T[];
+  pageInfo: PageNumberInfo;
 }
 
-export async function reviewNote(
-  noteId: string,
-  input: ReviewNoteInput,
-): Promise<{ note: NoteDto; notice?: ApiNotice }> {
-  const res = await request<NoteDto>(`/notes/${noteId}/review`, {
-    method: 'POST',
+/** Query params for page based tables: page, perPage, sort (`field.desc`), q and filters. */
+export type TableParams = Record<string, string | number | boolean | undefined | null>;
+
+function isPageNumberInfo(value: unknown): value is PageNumberInfo {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as PageNumberInfo).page === 'number' &&
+    typeof (value as PageNumberInfo).total === 'number'
+  );
+}
+
+async function requestPage<T>(
+  path: string,
+  params: TableParams,
+  signal?: AbortSignal,
+): Promise<PagedList<T>> {
+  const res = await request<T[]>(path, { query: params, signal });
+  const data = Array.isArray(res.data) ? res.data : [];
+  const perPage = Number(params.perPage) || data.length || 20;
+  // Page based endpoints send PageNumberInfo in the same envelope slot as cursor info.
+  const rawPageInfo: unknown = res.pageInfo;
+  const pageInfo = isPageNumberInfo(rawPageInfo)
+    ? rawPageInfo
+    : {
+        page: Number(params.page) || 1,
+        perPage,
+        total: data.length,
+        pageCount: data.length === 0 ? 0 : 1,
+      };
+  return { data, pageInfo };
+}
+
+/** `PATCH /auth/password`. A wrong current password fails with INVALID_CURRENT_PASSWORD. */
+export async function changePassword(
+  input: ChangePasswordInput,
+): Promise<{ result: PasswordChangedDto; notice?: ApiNotice }> {
+  const res = await request<PasswordChangedDto>('/auth/password', {
+    method: 'PATCH',
     body: input,
   });
-  return { note: res.data, ...(res.notice ? { notice: res.notice } : {}) };
+  return { result: res.data, ...(res.notice ? { notice: res.notice } : {}) };
 }
 
-/* -------------------------------------------------------------------------- */
-/* Users                                                                       */
-/* -------------------------------------------------------------------------- */
-
-export async function getUsers(
-  params: Partial<ListUsersQuery>,
+/** `GET /users` (admin). Params: page, perPage, sort, q, role, trusted. */
+export function getUsersPage(
+  params: TableParams,
   signal?: AbortSignal,
-): Promise<{ items: PublicUserDto[]; pageInfo: PageInfo }> {
-  const res = await request<PublicUserDto[]>('/users', {
-    query: { limit: params.limit, cursor: params.cursor, role: params.role, q: params.q },
-    signal,
-  });
-  return { items: res.data, pageInfo: res.pageInfo ?? emptyPage };
+): Promise<PagedList<PublicUserDto>> {
+  return requestPage<PublicUserDto>('/users', params, signal);
 }
 
 export async function updateUserRole(
@@ -543,38 +571,87 @@ export async function updateUserRole(
   return { user: res.data, ...(res.notice ? { notice: res.notice } : {}) };
 }
 
+/** `PATCH /users/:id/trust` (admin). */
+export async function updateUserTrust(
+  userId: string,
+  trusted: boolean,
+): Promise<{ user: PublicUserDto; notice?: ApiNotice }> {
+  const res = await request<PublicUserDto>(`/users/${userId}/trust`, {
+    method: 'PATCH',
+    body: { trusted },
+  });
+  return { user: res.data, ...(res.notice ? { notice: res.notice } : {}) };
+}
+
 export async function deleteUser(userId: string): Promise<ApiNotice | undefined> {
   const res = await request<unknown>(`/users/${userId}`, { method: 'DELETE' });
   return res.notice;
 }
 
-/* -------------------------------------------------------------------------- */
-/* Audit                                                                       */
-/* -------------------------------------------------------------------------- */
-
-export async function getAuditLog(
-  params: Partial<ListAuditQuery>,
+/**
+ * `GET /audit` (admin). Params: page, perPage, sort (createdAt.desc), q, action,
+ * outcome, severity, actorId, entityType, days.
+ */
+export function getAuditPage(
+  params: TableParams,
   signal?: AbortSignal,
-): Promise<{ items: AuditLogDto[]; pageInfo: PageInfo }> {
-  const res = await request<AuditLogDto[]>('/audit', {
-    query: {
-      limit: params.limit,
-      cursor: params.cursor,
-      action: params.action,
-      outcome: params.outcome,
-      severity: params.severity,
-      actorId: params.actorId,
-      entityType: params.entityType,
-      days: params.days,
-    },
-    signal,
-  });
-  return { items: res.data, pageInfo: res.pageInfo ?? emptyPage };
+): Promise<PagedList<AuditLogDto>> {
+  return requestPage<AuditLogDto>('/audit', params, signal);
 }
 
 export async function getAuditActions(signal?: AbortSignal): Promise<string[]> {
   const res = await request<{ actions: string[] }>('/audit/actions', { signal });
   return res.data.actions;
+}
+
+/** `GET /moderation/pending` (moderator, admin). Sort: updatedAt, createdAt, title. */
+export function getModerationPending(
+  params: TableParams,
+  signal?: AbortSignal,
+): Promise<PagedList<NoteSummaryDto>> {
+  return requestPage<NoteSummaryDto>('/moderation/pending', params, signal);
+}
+
+/** `GET /moderation/hidden` (moderator, admin). Sort: hiddenAt, title. */
+export function getModerationHidden(
+  params: TableParams,
+  signal?: AbortSignal,
+): Promise<PagedList<HiddenNoteDto>> {
+  return requestPage<HiddenNoteDto>('/moderation/hidden', params, signal);
+}
+
+/** `POST /moderation/notes/:id/hide` with an optional reason. */
+export async function hideNote(
+  noteId: string,
+  reason?: string,
+): Promise<{ result: ModerationResultDto; notice?: ApiNotice }> {
+  const res = await request<ModerationResultDto>(`/moderation/notes/${noteId}/hide`, {
+    method: 'POST',
+    body: reason ? { reason } : {},
+  });
+  return { result: res.data, ...(res.notice ? { notice: res.notice } : {}) };
+}
+
+/** `POST /moderation/notes/:id/unhide`. */
+export async function unhideNote(
+  noteId: string,
+): Promise<{ result: ModerationResultDto; notice?: ApiNotice }> {
+  const res = await request<ModerationResultDto>(`/moderation/notes/${noteId}/unhide`, {
+    method: 'POST',
+  });
+  return { result: res.data, ...(res.notice ? { notice: res.notice } : {}) };
+}
+
+/** `POST /notes/:id/review`: approve or decline, with an optional message. */
+export async function reviewNote(
+  noteId: string,
+  input: ReviewNoteInput,
+): Promise<{ note: NoteDto; notice?: ApiNotice }> {
+  const res = await request<NoteDto>(`/notes/${noteId}/review`, {
+    method: 'POST',
+    body: input,
+  });
+  return { note: res.data, ...(res.notice ? { notice: res.notice } : {}) };
 }
 
 /* -------------------------------------------------------------------------- */

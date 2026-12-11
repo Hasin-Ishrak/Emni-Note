@@ -13,6 +13,6 @@ export function toReviewDto(row: ReviewViewRow): ReviewDto {
     decision: row.review.decision,
     message: row.review.message,
     createdAt: row.review.createdAt.toISOString(),
-    admin: { id: row.review.adminId, name: row.adminName ?? 'Former admin' },
+    admin: { id: row.review.adminId, name: row.adminName ?? 'Former reviewer' },
   };
 }

@@ -124,10 +124,21 @@
   h3,
   h4 {
     text-wrap: balance;
+    overflow-wrap: break-word;
   }
 
-  p {
+  p,
+  li,
+  dd,
+  blockquote {
     text-wrap: pretty;
+    overflow-wrap: break-word;
+  }
+
+  /* Toasts carry note titles and file names: never let them run off the card. */
+  [data-sonner-toast] [data-title],
+  [data-sonner-toast] [data-description] {
+    overflow-wrap: anywhere;
   }
 
   input,
@@ -186,6 +197,67 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* Small label above a heading, with a short brand rule in front. */
+  .eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    color: hsl(var(--muted-foreground));
+  }
+
+  .eyebrow::before {
+    content: '';
+    height: 1px;
+    width: 1.75rem;
+    flex: none;
+    background: hsl(var(--brand));
+  }
+
+  /* Soft card that lifts a little on hover. */
+  .surface {
+    border: 1px solid hsl(var(--border) / 0.75);
+    background: hsl(var(--card));
+    border-radius: 1rem;
+    box-shadow:
+      0 1px 2px hsl(var(--foreground) / 0.04),
+      0 10px 30px -22px hsl(var(--foreground) / 0.28);
+    transition:
+      transform 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.25s ease;
+  }
+
+  .surface-hover:hover {
+    transform: translateY(-2px);
+    border-color: hsl(var(--brand) / 0.28);
+    box-shadow:
+      0 1px 2px hsl(var(--foreground) / 0.05),
+      0 22px 44px -26px hsl(var(--foreground) / 0.38);
+  }
+
+  /* A faint violet light behind heroes. */
+  .hero-glow {
+    background:
+      radial-gradient(60% 70% at 12% 0%, hsl(var(--brand) / 0.12), transparent 70%),
+      radial-gradient(45% 60% at 95% 10%, hsl(var(--signal) / 0.07), transparent 70%);
+  }
+
+  .dark .hero-glow {
+    background:
+      radial-gradient(60% 70% at 12% 0%, hsl(var(--brand) / 0.16), transparent 70%),
+      radial-gradient(45% 60% at 95% 10%, hsl(var(--signal) / 0.08), transparent 70%);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .surface-hover:hover {
+      transform: none;
+    }
+  }
+
   .scroll-slim {
     scrollbar-width: thin;
     scrollbar-color: hsl(var(--border)) transparent;
@@ -241,13 +313,19 @@
   }
 }
 
-/* Reading view for sanitized rich-text HTML from the API. */
+/* Reading view for sanitized rich text HTML from the API. */
 .prose-note {
   font-family: var(--font-newsreader), Iowan Old Style, Georgia, serif;
-  font-size: 1.1875rem;
+  font-size: clamp(1.0625rem, 1rem + 0.35vw, 1.1875rem);
   line-height: 1.78;
-  color: hsl(var(--foreground));
+  color: hsl(var(--foreground) / 0.92);
   overflow-wrap: anywhere;
+  font-feature-settings: 'kern', 'liga', 'onum';
+}
+
+.prose-note > p:first-child {
+  font-size: 1.08em;
+  color: hsl(var(--foreground));
 }
 
 .prose-note > * + * {
@@ -380,9 +458,25 @@
   max-width: 100%;
   height: auto;
   border: 1px solid hsl(var(--border));
+  border-radius: 0.75rem;
+}
+
+.prose-note figure {
+  margin: 2em 0;
+}
+
+.prose-note figcaption {
+  margin-top: 0.6em;
+  font-family: var(--font-instrument), ui-sans-serif, system-ui, sans-serif;
+  font-size: 0.78em;
+  color: hsl(var(--muted-foreground));
+  text-align: center;
 }
 
 .prose-note table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
   width: 100%;
   border-collapse: collapse;
   font-family: var(--font-instrument), ui-sans-serif, system-ui, sans-serif;

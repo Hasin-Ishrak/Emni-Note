@@ -1,5 +1,6 @@
 'use client';
 
+import { useId } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -33,6 +34,7 @@ export function Pagination({
   className,
   itemLabel = 'items',
 }: PaginationProps) {
+  const sizeId = useId();
   return (
     <nav
       aria-label="Pagination"
@@ -42,11 +44,11 @@ export function Pagination({
       )}
     >
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <label htmlFor="page-size" className="whitespace-nowrap">
+        <label htmlFor={sizeId} className="whitespace-nowrap">
           {itemLabel} per page
         </label>
         <select
-          id="page-size"
+          id={sizeId}
           value={pageSize}
           disabled={disabled}
           onChange={(event) => onPageSize(Number(event.target.value))}

@@ -1,10 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import { and, desc, eq, ilike, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, or, sql, type SQL } from 'drizzle-orm';
 import {
-  buildPageInfo,
-  decodeCursor,
-  encodeCursor,
-  type ListUsersQuery,
+  USER_ROLE_LABELS,
+  buildPageNumberInfo,
+  pageOffset,
+  parseSort,
+  type ListUsersPageQuery,
+  type PagedResult,
   type PublicUserDto,
   type UpdateRoleInput,
   type UserRole,
@@ -16,69 +18,57 @@ import { currentRequestId } from '../../common/request-context';
 import type { AuditActor } from '../audit/audit.service';
 import { AuditService } from '../audit/audit.service';
 import { toPublicUser } from '../auth/auth.mapper';
+import { TrustService } from '../trust/trust.service';
 
-interface TimestampCursor {
-  at: Date;
-  id: string;
-}
-
-function parseCursor(cursor: string): TimestampCursor {
-  const parts = decodeCursor(cursor);
-  const [at, id] = parts ?? [];
-  const date = at ? new Date(at) : new Date(Number.NaN);
-  if (!id || Number.isNaN(date.getTime())) {
-    throw new AppError('VALIDATION_FAILED', 'Invalid pagination cursor');
-  }
-  return { at: date, id };
-}
-
-function paginate<T>(
-  rows: T[],
-  limit: number,
-  cursorOf: (row: T) => string,
-): { items: T[]; pageInfo: ReturnType<typeof buildPageInfo>['pageInfo'] } {
-  const { hasExtra, pageInfo } = buildPageInfo(rows, limit, (row) => cursorOf(row as T));
-  return { items: hasExtra ? rows.slice(0, limit) : rows, pageInfo };
-}
+const USER_SORT_FIELDS = ['createdAt', 'name', 'email', 'role'] as const;
+const USER_SORT_COLUMNS = {
+  createdAt: users.createdAt,
+  name: users.name,
+  email: users.email,
+  role: users.role,
+} as const;
 
 @Injectable()
 export class UsersService {
   constructor(
     private readonly database: DatabaseService,
     private readonly audit: AuditService,
+    private readonly trust: TrustService,
   ) {}
 
-  async list(query: ListUsersQuery): Promise<{
-    items: PublicUserDto[];
-    pageInfo: ReturnType<typeof buildPageInfo>['pageInfo'];
-  }> {
+  async list(query: ListUsersPageQuery): Promise<PagedResult<PublicUserDto>> {
     const conditions: SQL[] = [];
     if (query.role) conditions.push(eq(users.role, query.role));
+    if (query.trusted !== undefined) conditions.push(eq(users.trusted, query.trusted));
     if (query.q) {
       const pattern = `%${query.q}%`;
       const search = or(ilike(users.name, pattern), ilike(users.email, pattern));
       if (search) conditions.push(search);
     }
-    if (query.cursor) {
-      const cursor = parseCursor(query.cursor);
-      const after = or(
-        lt(users.createdAt, cursor.at),
-        and(eq(users.createdAt, cursor.at), lt(users.id, cursor.id)),
-      );
-      if (after) conditions.push(after);
-    }
+    const where = conditions.length ? and(...conditions) : undefined;
+    const sort = parseSort(query.sort, USER_SORT_FIELDS, { field: 'createdAt', direction: 'desc' });
+    const column = USER_SORT_COLUMNS[sort.field];
+    const order = sort.direction === 'asc' ? asc : desc;
 
-    const rows = await this.database.db
-      .select()
-      .from(users)
-      .where(conditions.length ? and(...conditions) : undefined)
-      .orderBy(desc(users.createdAt), desc(users.id))
-      .limit(query.limit + 1);
+    const [rows, [count]] = await Promise.all([
+      this.database.db
+        .select()
+        .from(users)
+        .where(where)
+        .orderBy(order(column), order(users.id))
+        .limit(query.perPage)
+        .offset(pageOffset(query.page, query.perPage)),
+      this.database.db.select({ value: sql<number>`count(*)::int` }).from(users).where(where),
+    ]);
 
-    const { items, pageInfo } = paginate(rows, query.limit, (row) =>
-      encodeCursor([row.createdAt, row.id]),
-    );
-    return { items: items.map(toPublicUser), pageInfo };
+    return {
+      items: rows.map(toPublicUser),
+      pageInfo: buildPageNumberInfo(query.page, query.perPage, Number(count?.value ?? 0)),
+    };
+  }
+
+  async setTrust(actor: AuditActor, userId: string, trusted: boolean): Promise<PublicUserDto> {
+    return toPublicUser(await this.trust.setTrusted(actor, userId, trusted));
   }
 
   async updateRole(
@@ -125,7 +115,7 @@ export class UsersService {
           outcome: 'SUCCESS',
           severity: 'INFO',
           messageCode: 'user.role_changed',
-          message: `Role changed from ${target.role} to ${input.role}.`,
+          message: `Role changed from ${USER_ROLE_LABELS[target.role]} to ${USER_ROLE_LABELS[input.role]}.`,
           metadata: { from: target.role, to: input.role, email: target.email },
           requestId: currentRequestId() ?? null,
         });

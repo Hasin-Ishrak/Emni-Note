@@ -61,7 +61,7 @@ async function bootstrap(): Promise<void> {
       redis: maskUrl(config.get<string>('REDIS_URL')),
       queue: QUEUE_NAME,
       scheduler: config.get('SCHEDULER_ENABLED') !== 'false',
-      autoApprove: config.get('AUTO_APPROVE') === 'true',
+      trustThreshold: config.get('TRUST_THRESHOLD') ?? '3',
     },
     `API listening on http://localhost:${port}/api/v1`,
   );

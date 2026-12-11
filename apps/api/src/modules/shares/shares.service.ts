@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { ShareNoteInput } from '@emni/shared';
 import { DatabaseService } from '../../database/database.module';
 import { notes, shares } from '../../database/schema';
@@ -73,7 +73,7 @@ export class SharesService {
     const [note] = await this.database.db
       .select({ id: notes.id })
       .from(notes)
-      .where(and(eq(notes.id, noteId), eq(notes.status, 'PUBLISHED')))
+      .where(and(eq(notes.id, noteId), eq(notes.status, 'PUBLISHED'), isNull(notes.hiddenAt)))
       .limit(1);
     if (!note) throw new AppError('NOT_FOUND');
   }

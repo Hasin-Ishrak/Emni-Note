@@ -4,6 +4,7 @@ import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema';
+import { deriveTimezone } from '../common/timezone/derive-timezone';
 
 config({ path: '../../.env' });
 config();
@@ -16,8 +17,10 @@ interface DemoUser {
   email: string;
   legacyEmail?: string;
   name: string;
-  role: 'AUTHOR' | 'VIEWER' | 'ADMIN';
-  timezone: string;
+  role: schema.UserRow['role'];
+  city: string;
+  /** ISO 3166 alpha 2. The timezone is derived from city and country, as in the API. */
+  country: string;
 }
 
 const DEMO_USERS: DemoUser[] = [
@@ -26,26 +29,30 @@ const DEMO_USERS: DemoUser[] = [
     legacyEmail: 'admin@emni.dev',
     name: 'Ravi Admin',
     role: 'ADMIN',
-    timezone: 'Asia/Kolkata',
+    city: 'Kolkata',
+    country: 'IN',
   },
   {
     email: 'moderator@gmail.com',
     name: 'Mina Moderator',
-    role: 'ADMIN',
-    timezone: 'Asia/Kolkata',
+    role: 'MODERATOR',
+    city: 'Dhaka',
+    country: 'BD',
   },
   {
     email: 'user@gmail.com',
     legacyEmail: 'author@emni.dev',
     name: 'Mira Author',
     role: 'AUTHOR',
-    timezone: 'Asia/Kolkata',
+    city: 'Chittagong',
+    country: 'BD',
   },
   {
     email: 'viewer@emni.dev',
     name: 'Sam Viewer',
     role: 'VIEWER',
-    timezone: 'Europe/London',
+    city: 'London',
+    country: 'GB',
   },
 ];
 
@@ -82,13 +89,16 @@ async function main(): Promise<void> {
       }
     }
 
+    const { timezone } = deriveTimezone({ city: demo.city, country: demo.country });
     const [row] = await db
       .insert(users)
       .values({
         email: demo.email,
         name: demo.name,
         role: demo.role,
-        timezone: demo.timezone,
+        city: demo.city,
+        country: demo.country,
+        timezone,
         passwordHash,
       })
       .onConflictDoUpdate({
@@ -97,7 +107,9 @@ async function main(): Promise<void> {
           passwordHash,
           name: demo.name,
           role: demo.role,
-          timezone: demo.timezone,
+          city: demo.city,
+          country: demo.country,
+          timezone,
           updatedAt: new Date(),
         },
       })
@@ -133,6 +145,7 @@ async function main(): Promise<void> {
         category: 'DAILY',
         status: 'PUBLISHED',
         publishedAt: daysAgo(1, 8),
+        announcedAt: daysAgo(1, 8),
         createdAt: daysAgo(3),
         updatedAt: daysAgo(1),
       },
@@ -144,6 +157,7 @@ async function main(): Promise<void> {
         category: 'LONG_TERM',
         status: 'PUBLISHED',
         publishedAt: daysAgo(6, 10),
+        announcedAt: daysAgo(6, 10),
         createdAt: daysAgo(9),
         updatedAt: daysAgo(6),
       },
@@ -155,6 +169,7 @@ async function main(): Promise<void> {
         category: 'DAILY',
         status: 'PUBLISHED',
         publishedAt: daysAgo(12, 7),
+        announcedAt: daysAgo(12, 7),
         createdAt: daysAgo(14),
         updatedAt: daysAgo(12),
       },
@@ -166,6 +181,7 @@ async function main(): Promise<void> {
         category: 'LONG_TERM',
         status: 'PUBLISHED',
         publishedAt: daysAgo(20, 11),
+        announcedAt: daysAgo(20, 11),
         createdAt: daysAgo(25),
         updatedAt: daysAgo(20),
       },
@@ -192,7 +208,7 @@ async function main(): Promise<void> {
         authorId,
         title: 'Queue etiquette',
         content:
-          '<p>Ten is a good number for a queue because it is small enough to finish in a sitting.</p>',
+          '<p>A short queue is a kind one: small enough to finish in a sitting, sent one note at a time.</p>',
         category: 'DAILY',
         status: 'QUEUED',
         queuePosition: 1,
@@ -234,6 +250,7 @@ async function main(): Promise<void> {
         content: '<p>An empty-ish note used to exercise the failure path.</p>',
         category: 'LONG_TERM',
         status: 'FAILED',
+        lastErrorCode: 'NOTE_CONTENT_INVALID',
         createdAt: daysAgo(5),
         updatedAt: daysAgo(5),
       },
@@ -286,7 +303,7 @@ async function main(): Promise<void> {
 
   console.log('Seed complete.');
   console.log(`Demo users (password: ${DEMO_PASSWORD})`);
-  for (const demo of DEMO_USERS) console.log(`  ${demo.role.padEnd(6)} ${demo.email}`);
+  for (const demo of DEMO_USERS) console.log(`  ${demo.role.padEnd(9)} ${demo.email}`);
 
   await pool.end();
 }

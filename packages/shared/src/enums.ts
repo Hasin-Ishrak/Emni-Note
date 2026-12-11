@@ -1,5 +1,20 @@
-export const USER_ROLES = ['AUTHOR', 'VIEWER', 'ADMIN'] as const;
+export const USER_ROLES = ['AUTHOR', 'VIEWER', 'MODERATOR', 'ADMIN'] as const;
 export type UserRole = (typeof USER_ROLES)[number];
+
+/** Roles that may write notes and use the publishing queue. */
+export const WRITER_ROLES = ['AUTHOR', 'MODERATOR', 'ADMIN'] as const satisfies readonly UserRole[];
+/** Roles that may approve, decline, hide, and unhide notes. */
+export const MODERATION_ROLES = ['MODERATOR', 'ADMIN'] as const satisfies readonly UserRole[];
+/** Roles whose own notes go live without review. */
+export const SELF_PUBLISHING_ROLES = ['MODERATOR', 'ADMIN'] as const satisfies readonly UserRole[];
+
+export function canModerate(role: UserRole | null | undefined): boolean {
+  return role === 'MODERATOR' || role === 'ADMIN';
+}
+
+export function canWrite(role: UserRole | null | undefined): boolean {
+  return role === 'AUTHOR' || role === 'MODERATOR' || role === 'ADMIN';
+}
 
 export const NOTE_CATEGORIES = ['DAILY', 'LONG_TERM'] as const;
 export type NoteCategory = (typeof NOTE_CATEGORIES)[number];
@@ -23,6 +38,9 @@ export type ShareChannel = (typeof SHARE_CHANNELS)[number];
 
 export const PUBLISH_JOB_STATUSES = ['PENDING', 'ACTIVE', 'COMPLETED', 'FAILED'] as const;
 export type PublishJobStatus = (typeof PUBLISH_JOB_STATUSES)[number];
+
+export const ATTACHMENT_STATUSES = ['UPLOADED', 'VERIFIED', 'FAILED'] as const;
+export type AttachmentStatus = (typeof ATTACHMENT_STATUSES)[number];
 
 export const AUDIT_OUTCOMES = ['SUCCESS', 'FAILURE'] as const;
 export type AuditOutcome = (typeof AUDIT_OUTCOMES)[number];
@@ -53,7 +71,17 @@ export const AUDIT_ACTIONS = [
   'note.auto_approved',
   'note.publish_failed',
   'user.profile_updated',
+  'user.password_changed',
+  'user.trusted',
+  'user.untrusted',
+  'note.hidden',
+  'note.unhidden',
   'queue.recovered',
+  'queue.moved',
+  'note.retried',
+  'attachment.added',
+  'attachment.removed',
+  'notes.announced',
   'audit.pruned',
   'http.error',
 ] as const;

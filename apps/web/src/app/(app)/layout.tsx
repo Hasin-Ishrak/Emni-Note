@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   BookOpen,
   ClipboardCheck,
+  EyeOff,
   LayoutDashboard,
   ListOrdered,
   Menu,
@@ -15,6 +16,8 @@ import {
   Users,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
+import type { UserRole } from '@emni/shared';
+import { canModerateRole, canWriteRole, roleLabel } from '@/lib/labels';
 import { ThemeToggle } from '@/components/ui/theme-toggle';
 import { UserMenu } from '@/components/user-menu';
 import { Button } from '@/components/ui/button';
@@ -33,6 +36,92 @@ interface NavItem {
   label: string;
   icon: typeof LayoutDashboard;
   exact?: boolean;
+}
+
+interface NavSection {
+  id: string;
+  title: string;
+  items: NavItem[];
+}
+
+/** Which roles may open a desk path. Mirrors the API guards. */
+function canOpen(pathname: string, role: UserRole): boolean {
+  const under = (prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`);
+  if (under('/profile')) return true;
+  // /admin/review only redirects to /moderation/review, so moderators may pass.
+  if (under('/moderation') || under('/admin/review')) return canModerateRole(role);
+  if (under('/admin')) return role === 'ADMIN';
+  return canWriteRole(role);
+}
+
+function navSectionsFor(role: UserRole): NavSection[] {
+  const sections: NavSection[] = [];
+  if (canWriteRole(role)) {
+    sections.push({
+      id: 'writing',
+      title: 'Writing',
+      items: [
+        { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, exact: true },
+        { href: '/dashboard/queue', label: 'Queue', icon: ListOrdered },
+      ],
+    });
+  }
+  if (canModerateRole(role)) {
+    sections.push({
+      id: 'moderation',
+      title: 'Moderation',
+      items: [
+        { href: '/moderation/review', label: 'Review', icon: ClipboardCheck },
+        { href: '/moderation/hidden', label: 'Hidden', icon: EyeOff },
+      ],
+    });
+  }
+  if (role === 'ADMIN') {
+    sections.push({
+      id: 'administration',
+      title: 'Administration',
+      items: [
+        { href: '/admin/users', label: 'Users', icon: Users },
+        { href: '/admin/audit-log', label: 'Audit log', icon: ScrollText },
+      ],
+    });
+  }
+  sections.push({
+    id: 'account',
+    title: 'Account',
+    items: [{ href: '/profile', label: 'Profile', icon: UserRound, exact: true }],
+  });
+  return sections;
+}
+
+function NavSections({
+  sections,
+  pathname,
+  onNavigate,
+  firstPadding = 'pt-0',
+}: {
+  sections: NavSection[];
+  pathname: string;
+  onNavigate?: () => void;
+  firstPadding?: string;
+}) {
+  return (
+    <>
+      {sections.map((section, index) => (
+        <div key={section.id}>
+          <p
+            className={cn(
+              'px-3 pb-2 text-2xs font-medium text-muted-foreground',
+              index === 0 ? firstPadding : 'pt-6',
+            )}
+          >
+            {section.title}
+          </p>
+          <NavList items={section.items} pathname={pathname} onNavigate={onNavigate} />
+        </div>
+      ))}
+    </>
+  );
 }
 
 function isActive(pathname: string, item: NavItem): boolean {
@@ -61,7 +150,7 @@ function NavList({
               onClick={onNavigate}
               aria-current={active ? 'page' : undefined}
               className={cn(
-                'group relative flex min-h-11 items-center gap-3 rounded-sm px-3 text-sm transition-colors duration-200',
+                'group relative flex min-h-11 min-w-0 items-center gap-3 rounded-xl px-3 text-sm transition-colors duration-200',
                 active
                   ? 'bg-brand-soft font-medium text-brand'
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -75,7 +164,7 @@ function NavList({
                 )}
               />
               <Icon className="size-4 shrink-0" aria-hidden="true" />
-              {item.label}
+              <span className="truncate">{item.label}</span>
             </Link>
           </li>
         );
@@ -88,8 +177,8 @@ function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <Link
       href="/"
-      className="inline-flex items-baseline gap-2.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background"
-      aria-label="Emni notes desk, public reading"
+      className="inline-flex items-baseline gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background"
+      aria-label="Emni writing desk, back to reading"
     >
       <span
         className={cn(
@@ -100,7 +189,7 @@ function Brand({ compact = false }: { compact?: boolean }) {
         Emni
       </span>
       <span className="border-l border-border pl-2.5 text-2xs leading-tight text-muted-foreground">
-        notes
+        writing
         <br />
         desk
       </span>
@@ -134,15 +223,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const isAdminArea = pathname.startsWith('/admin');
-  const isProfileArea = pathname === '/profile' || pathname.startsWith('/profile/');
-  const allowed = user
-    ? isProfileArea
-      ? true
-      : isAdminArea
-        ? user.role === 'ADMIN'
-        : user.role === 'AUTHOR' || user.role === 'ADMIN'
-    : false;
+  const allowed = user ? canOpen(pathname, user.role) : false;
 
   useEffect(() => {
     if (isLoading) return;
@@ -159,38 +240,17 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   if (isLoading || !user || !allowed) return <ShellSkeleton />;
 
-  const canWrite = user.role === 'AUTHOR' || user.role === 'ADMIN';
-  const areaLabel =
-    user.role === 'ADMIN'
-      ? 'Administration'
-      : user.role === 'VIEWER'
-        ? 'Your account'
-        : 'Your writing desk';
-
-  const writingItems: NavItem[] = canWrite
-    ? [
-        { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, exact: true },
-        { href: '/dashboard/queue', label: 'Queue', icon: ListOrdered },
-      ]
-    : [];
-
-  const accountItems: NavItem[] = [
-    { href: '/profile', label: 'Profile', icon: UserRound, exact: true },
-  ];
-
-  const adminItems: NavItem[] = [
-    { href: '/admin/review', label: 'Review', icon: ClipboardCheck },
-    { href: '/admin/users', label: 'Users', icon: Users },
-    { href: '/admin/audit-log', label: 'Audit log', icon: ScrollText },
-  ];
+  const canModerate = canModerateRole(user.role);
+  const areaLabel = `${roleLabel(user.role)} desk`;
+  const sections = navSectionsFor(user.role);
 
   return (
     <div className="flex min-h-dvh bg-background">
-      <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-border bg-card/35 lg:flex">
+      <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-border/70 bg-card/50 lg:flex">
         <div className="px-5 pb-5 pt-6">
           <Brand />
           <p className="mt-4 flex items-center gap-1.5 text-2xs text-muted-foreground">
-            {user.role === 'ADMIN' ? (
+            {canModerate ? (
               <Shield className="size-3" aria-hidden="true" />
             ) : user.role === 'VIEWER' ? (
               <UserRound className="size-3" aria-hidden="true" />
@@ -202,39 +262,15 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav aria-label="Desk navigation" className="flex-1 overflow-y-auto px-3 pb-4 scroll-slim">
-          {writingItems.length > 0 && (
-            <>
-              <p className="px-3 pb-2 text-2xs font-medium text-muted-foreground">Writing</p>
-              <NavList items={writingItems} pathname={pathname} />
-            </>
-          )}
-
-          <p
-            className={cn(
-              'px-3 pb-2 text-2xs font-medium text-muted-foreground',
-              writingItems.length > 0 && 'pt-6',
-            )}
-          >
-            Account
-          </p>
-          <NavList items={accountItems} pathname={pathname} />
-
-          {user.role === 'ADMIN' && (
-            <>
-              <p className="px-3 pb-2 pt-6 text-2xs font-medium text-muted-foreground">
-                Administration
-              </p>
-              <NavList items={adminItems} pathname={pathname} />
-            </>
-          )}
+          <NavSections sections={sections} pathname={pathname} />
 
           <div className="mt-6 border-t border-border pt-4">
             <Link
               href="/"
-              className="flex min-h-11 items-center gap-3 rounded-sm px-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               <BookOpen className="size-4" aria-hidden="true" />
-              Public reading
+              Read the desk
             </Link>
           </div>
         </nav>
@@ -249,8 +285,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-border bg-background/95 px-4 backdrop-blur lg:hidden">
-          <div className="flex items-center gap-2">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-border/70 bg-background/85 px-3 backdrop-blur-md sm:px-4 lg:hidden">
+          <div className="flex min-w-0 items-center gap-2">
             <Button
               variant="ghost"
               size="icon"
@@ -267,8 +303,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main id="main" className="flex-1 px-4 py-7 sm:px-6 lg:px-10 lg:py-10">
-          <div className="mx-auto w-full max-w-[76rem]">{children}</div>
+        <main id="main" className="min-w-0 flex-1 px-4 py-7 sm:px-6 lg:px-10 lg:py-12">
+          <div className="mx-auto w-full min-w-0 max-w-[76rem] animate-fade-up motion-reduce:animate-none">
+            {children}
+          </div>
         </main>
       </div>
 
@@ -277,59 +315,26 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <SheetHeader className="px-5 pb-2 pt-6">
             <SheetTitle className="sr-only">Desk navigation</SheetTitle>
             <SheetDescription className="sr-only">
-              Move between your account, dashboard, queue, and administration.
+              Move between writing, moderation and your account.
             </SheetDescription>
             <Brand />
-            <p className="mt-3 text-2xs text-muted-foreground">
-              {areaLabel}
-            </p>
+            <p className="mt-3 text-2xs text-muted-foreground">{areaLabel}</p>
           </SheetHeader>
           <nav aria-label="Desk navigation" className="flex-1 px-3">
-            {writingItems.length > 0 && (
-              <>
-                <p className="px-3 pb-2 pt-4 text-2xs font-medium text-muted-foreground">
-                  Writing
-                </p>
-                <NavList
-                  items={writingItems}
-                  pathname={pathname}
-                  onNavigate={() => setMobileOpen(false)}
-                />
-              </>
-            )}
-            <p
-              className={cn(
-                'px-3 pb-2 text-2xs font-medium text-muted-foreground',
-                writingItems.length > 0 ? 'pt-6' : 'pt-4',
-              )}
-            >
-              Account
-            </p>
-            <NavList
-              items={accountItems}
+            <NavSections
+              sections={sections}
               pathname={pathname}
               onNavigate={() => setMobileOpen(false)}
+              firstPadding="pt-4"
             />
-            {user.role === 'ADMIN' && (
-              <>
-                <p className="px-3 pb-2 pt-6 text-2xs font-medium text-muted-foreground">
-                  Administration
-                </p>
-                <NavList
-                  items={adminItems}
-                  pathname={pathname}
-                  onNavigate={() => setMobileOpen(false)}
-                />
-              </>
-            )}
             <div className="mt-6 border-t border-border pt-4">
               <Link
                 href="/"
                 onClick={() => setMobileOpen(false)}
-                className="flex min-h-11 items-center gap-3 rounded-sm px-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <BookOpen className="size-4" aria-hidden="true" />
-                Public reading
+                Read the desk
               </Link>
             </div>
           </nav>

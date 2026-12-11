@@ -11,22 +11,28 @@ interface PageHeaderProps {
 
 export function PageHeader({ title, description, label, actions, className }: PageHeaderProps) {
   return (
-    <header className={cn('flex flex-col gap-5 pb-6 sm:flex-row sm:items-end sm:justify-between', className)}>
-      <div className="min-w-0">
-        {label && (
-          <p className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground">
-            <span aria-hidden="true" className="h-px w-6 bg-brand" />
-            {label}
-          </p>
-        )}
-        <h1 className="font-serif text-3xl font-medium tracking-tight text-balance sm:text-4xl">
+    <header
+      className={cn(
+        'flex flex-col gap-5 pb-8 sm:flex-row sm:items-end sm:justify-between',
+        className,
+      )}
+    >
+      <div className="min-w-0 flex-1">
+        {label && <p className="eyebrow mb-3">{label}</p>}
+        <h1 className="font-serif text-display-sm font-medium text-balance [overflow-wrap:anywhere]">
           {title}
         </h1>
         {description && (
-          <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">{description}</p>
+          <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-[0.95rem]">
+            {description}
+          </p>
         )}
       </div>
-      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+      {actions && (
+        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end">
+          {actions}
+        </div>
+      )}
     </header>
   );
 }

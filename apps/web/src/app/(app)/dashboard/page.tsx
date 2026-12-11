@@ -1,6 +1,9 @@
 'use client';
 
 import { Suspense, useEffect, useRef, useState } from 'react';
+import { CountUp } from '@/components/motion/count-up';
+import { Reveal } from '@/components/motion/reveal';
+import { categoryLabel, statusHint, statusLabel } from '@/lib/labels';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -34,7 +37,8 @@ import { queryKeys } from '@/lib/query-keys';
 import { useDebouncedValue, useCursorPager } from '@/lib/use-cursor-pager';
 import { formatCount, formatDateTime, relativeTime } from '@/lib/format';
 import { PageHeader } from '@/components/page-header';
-import { StatusBadge, CategoryBadge, noteStatusLabel } from '@/components/status-badge';
+import { cn } from '@/lib/utils';
+import { StatusBadge, CategoryBadge } from '@/components/status-badge';
 import { QueryError } from '@/components/query-error';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Button } from '@/components/ui/button';
@@ -58,12 +62,9 @@ import {
   TableRow,
 } from '@/components/ui/table';
 
-const STAT_DEFS: { status: NoteStatus; label: string; note: string }[] = [
-  { status: 'DRAFT', label: 'Drafts', note: 'still on the desk' },
-  { status: 'QUEUED', label: 'Queued', note: 'waiting to publish' },
-  { status: 'PENDING_REVIEW', label: 'In review', note: 'with an editor' },
-  { status: 'PUBLISHED', label: 'Published', note: 'live on the shelf' },
-];
+const STAT_DEFS: { status: NoteStatus; label: string; note: string }[] = (
+  ['DRAFT', 'QUEUED', 'PENDING_REVIEW', 'PUBLISHED'] as const
+).map((status) => ({ status, label: statusLabel(status), note: statusHint(status) }));
 
 function DashboardContent() {
   const searchParams = useSearchParams();
@@ -108,8 +109,7 @@ function DashboardContent() {
   const statQueries = useQueries({
     queries: STAT_DEFS.map((definition) => ({
       queryKey: queryKeys.noteStats(definition.status),
-      queryFn: ({ signal }) =>
-        getNotes({ status: definition.status, limit: 50 }, signal),
+      queryFn: ({ signal }) => getNotes({ status: definition.status, limit: 50 }, signal),
       staleTime: 60_000,
     })),
   });
@@ -152,13 +152,13 @@ function DashboardContent() {
       <PageHeader
         label="Your desk"
         title="Everything you have written."
-        description="Drafts, queued notes, review, and published work, one list, newest first."
+        description="Drafts, notes waiting their turn, notes in review and everything already out in the world. Newest first."
         actions={
           <>
             <Button asChild variant="outline">
               <Link href="/dashboard/queue">
                 <ListOrdered className="size-4" aria-hidden="true" />
-                Queue
+                Your queue
               </Link>
             </Button>
             <Button asChild>
@@ -171,8 +171,8 @@ function DashboardContent() {
         }
       />
 
-      <section aria-label="Note counts" className="border-y border-border">
-        <div className="grid grid-cols-2 lg:grid-cols-4">
+      <section aria-label="Note counts">
+        <Reveal className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4" stagger={0.08}>
           {STAT_DEFS.map((definition, index) => {
             const query = statQueries[index];
             const count = query?.data?.items.length;
@@ -181,41 +181,56 @@ function DashboardContent() {
             return (
               <button
                 key={definition.status}
+                data-reveal
                 type="button"
                 onClick={() => changeStatus(active ? 'ALL' : definition.status)}
                 aria-pressed={active}
-                aria-label={`${definition.label}: ${count ?? 'loading'}. Filter notes.`}
-                className={`group flex min-h-[7.5rem] flex-col items-start justify-between gap-3 border-border p-4 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:p-5 ${
-                  index > 0 ? 'border-l' : ''
-                } ${index >= 2 ? 'border-t lg:border-t-0' : ''} ${active ? 'bg-brand-soft/60' : ''}`}
+                aria-label={`${definition.label}: ${count ?? 'counting'}. Show only these notes.`}
+                className={cn(
+                  'surface surface-hover group flex min-h-[8rem] min-w-0 flex-col items-start justify-between gap-3 p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:p-5',
+                  active && 'border-brand/50 bg-brand-soft/60 shadow-glow',
+                )}
               >
-                <span className="text-xs font-medium text-muted-foreground">{definition.label}</span>
-                <span className="font-serif text-4xl leading-none tabular sm:text-5xl">
+                <span className="flex w-full min-w-0 items-center justify-between gap-2">
+                  <span className="truncate text-xs font-medium text-muted-foreground">
+                    {definition.label}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'size-1.5 shrink-0 rounded-full transition-colors',
+                      active ? 'bg-brand' : 'bg-border group-hover:bg-brand/60',
+                    )}
+                  />
+                </span>
+                <span className="font-serif text-4xl leading-none sm:text-5xl">
                   {count === undefined ? (
                     <Skeleton className="h-9 w-12" />
                   ) : (
                     <>
-                      {formatCount(count)}
-                      {hasMore && <span className="align-top text-lg text-muted-foreground">+</span>}
+                      <CountUp value={count} />
+                      {hasMore && (
+                        <span className="align-top text-lg text-muted-foreground">+</span>
+                      )}
                     </>
                   )}
                 </span>
-                <span className="flex w-full items-center justify-between gap-2 text-2xs text-muted-foreground">
-                  {definition.note}
+                <span className="flex w-full min-w-0 items-center justify-between gap-2 text-2xs text-muted-foreground">
+                  <span className="truncate">{definition.note}</span>
                   <ArrowRight
-                    className="size-3 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+                    className="size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
                     aria-hidden="true"
                   />
                 </span>
               </button>
             );
           })}
-        </div>
+        </Reveal>
       </section>
 
-      <div className="mt-8 flex flex-col gap-4 border-b border-border pb-5">
+      <div className="mt-10 flex flex-col gap-4 pb-5">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="relative w-full max-w-sm">
+          <div className="relative w-full min-w-0 lg:max-w-sm">
             <Search
               className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
               aria-hidden="true"
@@ -237,15 +252,18 @@ function DashboardContent() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Select value={status} onValueChange={(value) => changeStatus(value as NoteStatus | 'ALL')}>
+            <Select
+              value={status}
+              onValueChange={(value) => changeStatus(value as NoteStatus | 'ALL')}
+            >
               <SelectTrigger className="w-[10.5rem]" aria-label="Filter by status">
-                <SelectValue placeholder="All statuses" />
+                <SelectValue placeholder="Every status" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="ALL">All statuses</SelectItem>
+                <SelectItem value="ALL">Every status</SelectItem>
                 {NOTE_STATUSES.map((option) => (
                   <SelectItem key={option} value={option}>
-                    {noteStatusLabel(option)}
+                    {statusLabel(option)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -256,18 +274,21 @@ function DashboardContent() {
               onValueChange={(value) => changeCategory(value as NoteCategory | 'ALL')}
             >
               <SelectTrigger className="w-[9.5rem]" aria-label="Filter by category">
-                <SelectValue placeholder="All categories" />
+                <SelectValue placeholder="Every kind" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="ALL">All categories</SelectItem>
-                <SelectItem value="DAILY">Daily</SelectItem>
-                <SelectItem value="LONG_TERM">Long-term</SelectItem>
+                <SelectItem value="ALL">Every kind</SelectItem>
+                {NOTE_CATEGORIES.map((option) => (
+                  <SelectItem key={option} value={option}>
+                    {categoryLabel(option)}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
 
             {hasFilters && (
               <Button variant="ghost" size="sm" onClick={clearFilters}>
-                Clear
+                Clear filters
               </Button>
             )}
           </div>
@@ -276,25 +297,36 @@ function DashboardContent() {
 
       <div className="mt-1" aria-busy={notesQuery.isFetching}>
         {notesQuery.isPending && (
-          <div className="space-y-3 py-6" aria-hidden="true">
+          <div className="surface space-y-1 p-2" aria-hidden="true">
             {Array.from({ length: 6 }).map((_, index) => (
-              <Skeleton key={index} className="h-14 w-full" />
+              <div key={index} className="flex items-center gap-4 px-3 py-3">
+                <div className="flex-1 space-y-2">
+                  <Skeleton className="h-4 w-2/3" />
+                  <Skeleton className="h-3 w-20 rounded-full" />
+                </div>
+                <Skeleton className="h-5 w-20 rounded-full" />
+                <Skeleton className="hidden h-3 w-16 md:block" />
+              </div>
             ))}
           </div>
         )}
 
         {notesQuery.isError && !notesQuery.isPending && (
-          <QueryError error={notesQuery.error} onRetry={() => void notesQuery.refetch()} className="my-6" />
+          <QueryError
+            error={notesQuery.error}
+            onRetry={() => void notesQuery.refetch()}
+            className="my-6"
+          />
         )}
 
         {!notesQuery.isPending && !notesQuery.isError && items.length === 0 && (
           <EmptyState
             icon={hasFilters ? Search : Pencil}
-            title={hasFilters ? 'No notes match those filters.' : 'Your desk is empty.'}
+            title={hasFilters ? 'No notes match those filters.' : 'A clean page, waiting.'}
             description={
               hasFilters
-                ? 'Try another status or category, or clear the filters to see everything.'
-                : 'Start with a daily note. A short observation is enough, and you can save it as a draft and come back.'
+                ? 'Try another status or kind, or clear the filters to see everything.'
+                : 'Start with a daily note. One small observation is enough, and you can keep it as a draft until it feels right.'
             }
             className="my-6"
             action={
@@ -320,7 +352,7 @@ function DashboardContent() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Note</TableHead>
-                  <TableHead className="w-[9rem]">Status</TableHead>
+                  <TableHead className="w-[9.5rem]">Status</TableHead>
                   <TableHead className="hidden w-[8rem] md:table-cell">Updated</TableHead>
                   <TableHead className="hidden w-[9rem] lg:table-cell">Engagement</TableHead>
                   <TableHead className="w-[7rem] text-right">Actions</TableHead>
@@ -329,11 +361,12 @@ function DashboardContent() {
               <TableBody>
                 {items.map((note) => (
                   <TableRow key={note.id}>
-                    <TableCell className="max-w-md">
+                    <TableCell className="max-w-[10rem] sm:max-w-xs lg:max-w-md">
                       <div className="flex min-w-0 flex-col gap-1">
                         <Link
                           href={`/dashboard/notes/${note.id}/edit`}
-                          className="truncate font-serif text-base font-medium tracking-tight underline-offset-4 hover:text-brand hover:underline"
+                          title={note.title}
+                          className="block truncate font-serif text-base font-medium tracking-tight underline-offset-4 hover:text-brand hover:underline"
                         >
                           {note.title}
                         </Link>
@@ -348,7 +381,7 @@ function DashboardContent() {
                     <TableCell>
                       <StatusBadge status={note.status} />
                     </TableCell>
-                    <TableCell className="hidden text-xs text-muted-foreground md:table-cell">
+                    <TableCell className="hidden whitespace-nowrap text-xs text-muted-foreground md:table-cell">
                       <time dateTime={note.updatedAt} title={formatDateTime(note.updatedAt)}>
                         {relativeTime(note.updatedAt)}
                       </time>
@@ -432,7 +465,7 @@ function DashboardContent() {
         title="Delete this note?"
         description={
           deleteTarget
-            ? `“${deleteTarget.title}” will be removed. If it is live or queued, it will leave the shelf. This cannot be undone.`
+            ? `“${deleteTarget.title}” will be removed for good. If it is live or waiting in your queue, it leaves there too. This cannot be undone.`
             : ''
         }
         confirmLabel="Delete note"

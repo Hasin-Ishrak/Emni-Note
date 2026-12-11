@@ -1,8 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { hash, verify } from '@node-rs/argon2';
-import { and, eq, gt, isNull } from 'drizzle-orm';
-import type { LoginInput, PublicUserDto, RegisterInput, UpdateProfileInput } from '@emni/shared';
+import { and, eq, gt, isNull, ne } from 'drizzle-orm';
+import type {
+  ChangePasswordInput,
+  LoginInput,
+  PasswordChangedDto,
+  PublicUserDto,
+  RegisterInput,
+  UpdateProfileInput,
+} from '@emni/shared';
 import { DatabaseService } from '../../database/database.module';
 import { refreshTokens, users, type UserRow } from '../../database/schema';
 import { AppError } from '../../common/errors';
@@ -10,6 +17,7 @@ import { AuditService } from '../audit/audit.service';
 import { TokenService } from '../../common/security/token.service';
 import type { AuthenticatedUser } from '../../common/auth.types';
 import { toPublicUser } from './auth.mapper';
+import { DEFAULT_TIMEZONE, deriveTimezone } from '../../common/timezone/derive-timezone';
 
 export interface RequestMeta {
   ip: string | null;
@@ -62,7 +70,7 @@ export class AuthService {
           passwordHash,
           name: input.name,
           role: 'AUTHOR',
-          timezone: input.timezone,
+          timezone: DEFAULT_TIMEZONE,
         })
         .returning();
       if (!created) throw new AppError('INTERNAL');
@@ -221,14 +229,23 @@ export class AuthService {
   }
 
   async updateProfile(user: AuthenticatedUser, input: UpdateProfileInput): Promise<PublicUserDto> {
+    const [current] = await this.database.db
+      .select()
+      .from(users)
+      .where(eq(users.id, user.id))
+      .limit(1);
+    if (!current) throw new AppError('NOT_FOUND');
+
+    const blankToNull = (value: string): string | null => (value === '' ? null : value);
     const updates: Partial<
       Pick<
         UserRow,
         | 'name'
         | 'timezone'
-        | 'passwordHash'
         | 'phone'
         | 'address'
+        | 'city'
+        | 'country'
         | 'bio'
         | 'profession'
         | 'details'
@@ -238,13 +255,20 @@ export class AuthService {
       updatedAt: new Date(),
     };
     if (input.name !== undefined) updates.name = input.name;
-    if (input.timezone !== undefined) updates.timezone = input.timezone;
-    if (input.password !== undefined) updates.passwordHash = await hash(input.password);
     if (input.phone !== undefined) updates.phone = input.phone;
     if (input.address !== undefined) updates.address = input.address;
+    if (input.city !== undefined) updates.city = blankToNull(input.city);
+    if (input.country !== undefined) updates.country = blankToNull(input.country);
     if (input.bio !== undefined) updates.bio = input.bio;
     if (input.profession !== undefined) updates.profession = input.profession;
     if (input.details !== undefined) updates.details = input.details;
+
+    // Timezone is always derived from the stored address, never taken from the client.
+    const derived = deriveTimezone({
+      city: updates.city !== undefined ? updates.city : current.city,
+      country: updates.country !== undefined ? updates.country : current.country,
+    });
+    updates.timezone = derived.timezone;
 
     const [row] = await this.database.db
       .update(users)
@@ -253,7 +277,7 @@ export class AuthService {
       .returning();
     if (!row) throw new AppError('NOT_FOUND');
 
-    const fields = Object.keys(input).filter((key) => key !== 'password');
+    const fields = Object.keys(input);
 
     await this.audit.record({
       actor: { id: row.id, role: row.role },
@@ -264,10 +288,84 @@ export class AuthService {
       message: 'Profile updated.',
       entityType: 'user',
       entityId: row.id,
-      metadata: { fields },
+      metadata: {
+        fields,
+        ...(current.timezone !== row.timezone
+          ? { timezone: { from: current.timezone, to: row.timezone, source: derived.source } }
+          : {}),
+      },
     });
 
     return toPublicUser(row);
+  }
+
+  /**
+   * Changes the password after checking the current one. Every other refresh token is
+   * revoked; the session that made the request keeps its refresh token.
+   */
+  async changePassword(
+    user: AuthenticatedUser,
+    input: ChangePasswordInput,
+    presentedRefresh: string | undefined,
+  ): Promise<PasswordChangedDto & { accessToken: string }> {
+    const [row] = await this.database.db
+      .select()
+      .from(users)
+      .where(eq(users.id, user.id))
+      .limit(1);
+    if (!row) throw new AppError('NOT_FOUND');
+
+    const valid = await verify(row.passwordHash, input.currentPassword).catch(() => false);
+    if (!valid) {
+      await this.audit.record({
+        actor: { id: row.id, role: row.role },
+        action: 'user.password_changed',
+        outcome: 'FAILURE',
+        severity: 'WARN',
+        messageCode: 'INVALID_CURRENT_PASSWORD',
+        message: 'Password change refused because the current password was wrong.',
+        entityType: 'user',
+        entityId: row.id,
+      });
+      throw new AppError('INVALID_CURRENT_PASSWORD');
+    }
+
+    const passwordHash = await hash(input.newPassword);
+    const keepHash = presentedRefresh ? this.tokens.hash(presentedRefresh) : null;
+    const now = new Date();
+
+    const revoked = await this.database.db.transaction(async (tx) => {
+      await tx
+        .update(users)
+        .set({ passwordHash, passwordChangedAt: now, updatedAt: now })
+        .where(eq(users.id, user.id));
+
+      const conditions = [eq(refreshTokens.userId, user.id), isNull(refreshTokens.revokedAt)];
+      if (keepHash) conditions.push(ne(refreshTokens.tokenHash, keepHash));
+      return tx
+        .update(refreshTokens)
+        .set({ revokedAt: now })
+        .where(and(...conditions))
+        .returning({ id: refreshTokens.id });
+    });
+
+    await this.audit.record({
+      actor: { id: row.id, role: row.role },
+      action: 'user.password_changed',
+      outcome: 'SUCCESS',
+      severity: 'INFO',
+      messageCode: 'user.password_changed',
+      message: 'Password changed. Other sessions were signed out.',
+      entityType: 'user',
+      entityId: row.id,
+      metadata: { signedOutSessions: revoked.length, keptCurrentSession: Boolean(keepHash) },
+    });
+
+    return {
+      signedOutSessions: revoked.length,
+      // Issued after password_changed_at, so this session's access token stays valid.
+      accessToken: this.tokens.signAccess(row.id, row.role),
+    };
   }
 
   private async issueSession(user: UserRow, meta: RequestMeta): Promise<SessionTokens> {

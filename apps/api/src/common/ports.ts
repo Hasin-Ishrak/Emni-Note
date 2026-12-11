@@ -18,4 +18,5 @@ export interface AuthorEvent {
 export abstract class EventBusPort {
   abstract publishToAuthor(authorId: string, event: AuthorEvent): Promise<void>;
   abstract publishToAdmins(event: AuthorEvent): Promise<void>;
+  abstract publishToPublic(event: AuthorEvent): Promise<void>;
 }
