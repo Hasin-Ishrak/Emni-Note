@@ -1,21 +1,11 @@
 import type { NoteCategory, NoteStatus } from '@emni/shared';
 import { Badge } from '@/components/ui/badge';
+import { categoryLabel, categoryLongLabel, statusLabel } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 
-const STATUS_LABELS: Record<NoteStatus, string> = {
-  DRAFT: 'Draft',
-  QUEUED: 'Queued',
-  PUBLISHING: 'Publishing',
-  PENDING_REVIEW: 'In review',
-  PUBLISHED: 'Published',
-  REJECTED: 'Declined',
-  FAILED: 'Failed',
-};
+type BadgeTone = 'outline' | 'secondary' | 'info' | 'warning' | 'success' | 'destructive' | 'muted';
 
-const STATUS_VARIANTS: Record<
-  NoteStatus,
-  'outline' | 'secondary' | 'info' | 'warning' | 'success' | 'destructive'
-> = {
+const STATUS_VARIANTS: Record<string, BadgeTone> = {
   DRAFT: 'outline',
   QUEUED: 'secondary',
   PUBLISHING: 'info',
@@ -23,26 +13,38 @@ const STATUS_VARIANTS: Record<
   PUBLISHED: 'success',
   REJECTED: 'destructive',
   FAILED: 'destructive',
+  HIDDEN: 'muted',
 };
 
-export function StatusBadge({ status, className }: { status: NoteStatus; className?: string }) {
-  const isLive = status === 'PUBLISHING';
+const DOT_CLASSES: Record<string, string> = {
+  DRAFT: 'bg-muted-foreground',
+  QUEUED: 'bg-secondary-foreground/60',
+  PUBLISHING: 'animate-soft-pulse bg-signal',
+  PENDING_REVIEW: 'bg-signal',
+  PUBLISHED: 'bg-brand',
+  REJECTED: 'bg-destructive',
+  FAILED: 'bg-destructive',
+  HIDDEN: 'bg-muted-foreground/70',
+};
+
+interface StatusBadgeProps {
+  status: NoteStatus;
+  /** When set, the note is hidden by a moderator and shows "Hidden". */
+  hiddenAt?: string | null;
+  className?: string;
+}
+
+export function StatusBadge({ status, hiddenAt, className }: StatusBadgeProps) {
+  const key = hiddenAt ? 'HIDDEN' : status;
+  const isLive = key === 'PUBLISHING';
   return (
-    <Badge variant={STATUS_VARIANTS[status]} className={cn('gap-1.5', className)}>
+    <Badge variant={STATUS_VARIANTS[key] ?? 'outline'} className={cn('gap-1.5', className)}>
       <span
         aria-hidden="true"
-        className={cn(
-          'size-1.5 rounded-full',
-          status === 'PUBLISHED' && 'bg-brand',
-          status === 'QUEUED' && 'bg-secondary-foreground/60',
-          status === 'PUBLISHING' && 'animate-soft-pulse bg-signal',
-          status === 'PENDING_REVIEW' && 'bg-signal',
-          (status === 'REJECTED' || status === 'FAILED') && 'bg-destructive',
-          status === 'DRAFT' && 'bg-muted-foreground',
-        )}
+        className={cn('size-1.5 shrink-0 rounded-full', DOT_CLASSES[key] ?? 'bg-muted-foreground')}
       />
-      {STATUS_LABELS[status]}
-      {isLive && <span className="sr-only">in progress</span>}
+      <span className="truncate">{statusLabel(status, hiddenAt)}</span>
+      {isLive && <span className="sr-only">, in progress</span>}
     </Badge>
   );
 }
@@ -56,12 +58,13 @@ export function CategoryBadge({
 }) {
   return (
     <Badge variant="outline" className={cn('border-border/80 text-muted-foreground', className)}>
-      {category === 'DAILY' ? 'Daily' : 'Long-term'}
+      {categoryLabel(category)}
     </Badge>
   );
 }
 
-export const noteStatusLabel = (status: NoteStatus): string => STATUS_LABELS[status];
+/** "PENDING_REVIEW" → "In review". Prefer statusLabel from @/lib/labels in new code. */
+export const noteStatusLabel = (status: NoteStatus): string => statusLabel(status);
 
-export const noteCategoryLabel = (category: NoteCategory): string =>
-  category === 'DAILY' ? 'Daily note' : 'Long-term';
+/** "DAILY" → "Daily note", "LONG_TERM" → "Long read". */
+export const noteCategoryLabel = (category: NoteCategory): string => categoryLongLabel(category);

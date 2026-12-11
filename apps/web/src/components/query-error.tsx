@@ -20,7 +20,7 @@ export function QueryError({ error, onRetry, className, compact = false }: Query
     <div
       role="alert"
       className={cn(
-        'rounded-md border border-destructive/35 bg-destructive/5',
+        'min-w-0 rounded-2xl border border-destructive/30 bg-destructive/5',
         compact ? 'p-4' : 'p-6',
         className,
       )}
@@ -28,8 +28,14 @@ export function QueryError({ error, onRetry, className, compact = false }: Query
       <div className="flex items-start gap-3">
         <AlertCircle className="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden="true" />
         <div className="min-w-0 space-y-1.5">
-          <p className="text-sm font-medium text-foreground">{errorMessage(error)}</p>
-          {hint && <p className="text-sm leading-relaxed text-muted-foreground">{hint}</p>}
+          <p className="text-sm font-medium text-foreground [overflow-wrap:anywhere]">
+            {errorMessage(error)}
+          </p>
+          {hint && (
+            <p className="text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+              {hint}
+            </p>
+          )}
           {onRetry && (
             <Button variant="outline" size="sm" onClick={onRetry} className="mt-2">
               <RotateCcw className="size-4" aria-hidden="true" />

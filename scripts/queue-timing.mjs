@@ -1,9 +1,11 @@
 /**
  * Measures the publish pipeline for one note.
  *
- *   pnpm test:queue-timing
+ *   pnpm test:queue
  *
- * Requires the API to be running. Registers a throwaway author, queues one note,
+ * Requires the API to be running (default http://localhost:4000/api/v1; override
+ * with SMOKE_API_URL). Web is on http://localhost:3100 but is not needed here.
+ * Registers a throwaway author, queues one note,
  * records the time from "post all" to the terminal PENDING_REVIEW state, then
  * deletes the author (cascade cleanup). Prints enqueue time, worker time, and
  * the server's own `queue.job.completed durationMs` hint.
@@ -88,13 +90,22 @@ while (polls < 60) {
   }
 }
 
-const jobs = await req('GET', '/queue');
-const queueUsed = jobs.body?.data?.used;
+const jobs = await req('GET', '/queue?page=1&perPage=1');
+const queueUsed = jobs.body?.pageInfo?.total;
+const runs = await req('GET', `/notes/${noteId}/jobs`);
+const run = runs.body?.data?.[0];
 
 console.log('Queue timing');
 console.log('  queue request        ', `${queueMs.toFixed(1)} ms`, `(status ${queued.status})`);
-console.log('  post-all request     ', `${postMs.toFixed(1)} ms`, `(status ${posted.status}, enqueued ${posted.body?.data?.enqueued})`);
+console.log('  post-all request     ', `${postMs.toFixed(1)} ms`, `(status ${posted.status}, added ${posted.body?.data?.added})`);
 console.log('  publish to terminal  ', publishMs === null ? 'timeout' : `${publishMs.toFixed(0)} ms`, `(status ${status}, ${polls} polls)`);
+if (run?.startedAt && run?.finishedAt) {
+  console.log(
+    '  worker time          ',
+    `${new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime()} ms`,
+    `(attempts ${run.attempts})`,
+  );
+}
 console.log('  queue released       ', queueUsed === 0 ? 'yes' : `no (used ${queueUsed})`);
 
 // cleanup

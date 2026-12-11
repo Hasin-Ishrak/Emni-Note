@@ -48,8 +48,7 @@ function RegisterContent() {
     event.preventDefault();
     setFormErrors([]);
 
-    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-    const parsed = registerSchema.safeParse({ name, email, password, timezone });
+    const parsed = registerSchema.safeParse({ name, email, password });
     if (!parsed.success) {
       const flat = parsed.error.flatten().fieldErrors;
       setErrors({
@@ -61,7 +60,7 @@ function RegisterContent() {
       return;
     }
     if (confirm !== password) {
-      setErrors({ confirm: 'Passwords do not match yet.' });
+      setErrors({ confirm: 'These two passwords do not match yet.' });
       focusFirstInvalid();
       return;
     }
@@ -71,7 +70,7 @@ function RegisterContent() {
     try {
       const input: RegisterInput = parsed.data;
       const created = await register(input);
-      toast.success('Your desk is open. Start with a note.');
+      toast.success('Your desk is ready. Start with a single line.');
       router.replace(next ?? homeForRole(created.role));
     } catch (error) {
       const fields = fieldErrorsFrom(error);
@@ -98,7 +97,7 @@ function RegisterContent() {
   return (
     <AuthShell
       title="Open a desk."
-      description="Create an account to start writing."
+      description="A name, an email and a password. Then the page is yours."
       footer={
         <p>
           Already have a desk?{' '}
@@ -108,16 +107,21 @@ function RegisterContent() {
           >
             Sign in
           </Link>
-          . If you only want to read, no account is needed.
+          . Reading never needs an account.
         </p>
       }
     >
-      <form ref={formRef} onSubmit={(event) => void handleSubmit(event)} noValidate className="space-y-5">
+      <form
+        ref={formRef}
+        onSubmit={(event) => void handleSubmit(event)}
+        noValidate
+        className="space-y-5"
+      >
         {formErrors.length > 0 && (
           <div
             role="alert"
             aria-live="assertive"
-            className="rounded-sm border border-destructive/35 bg-destructive/5 px-3.5 py-3 text-sm leading-relaxed text-foreground"
+            className="rounded-xl border border-destructive/30 bg-destructive/5 px-3.5 py-3 text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]"
           >
             {formErrors.map((message) => (
               <p key={message}>{message}</p>
@@ -140,7 +144,7 @@ function RegisterContent() {
             }}
             aria-invalid={Boolean(errors.name)}
             aria-describedby={errors.name ? 'register-name-error' : undefined}
-            placeholder="How your byline should read…"
+            placeholder="The name readers will see…"
             disabled={submitting || isLoading}
           />
           {errors.name && (
@@ -168,7 +172,7 @@ function RegisterContent() {
             }}
             aria-invalid={Boolean(errors.email)}
             aria-describedby={errors.email ? 'register-email-error' : undefined}
-            placeholder="you@example.com…"
+            placeholder="you@example.com"
             disabled={submitting || isLoading}
           />
           {errors.email && (
@@ -220,7 +224,7 @@ function RegisterContent() {
             </p>
           ) : (
             <p id="register-password-hint" className="text-xs text-muted-foreground">
-              Use 4 to 128 characters. Longer is better.
+              Four characters or more. Longer is kinder to your account.
             </p>
           )}
         </div>
@@ -253,11 +257,11 @@ function RegisterContent() {
 
         <Button type="submit" className="h-12 w-full" disabled={submitting || isLoading}>
           {submitting && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
-          {submitting ? 'Opening your desk…' : 'Open a desk'}
+          {submitting ? 'Setting up your desk…' : 'Open my desk'}
         </Button>
 
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          Your timezone is set from this browser so scheduled notes and timestamps make sense.
+        <p className="text-center text-xs leading-relaxed text-muted-foreground">
+          Add your city later in your profile and we will set your timezone from it.
         </p>
       </form>
     </AuthShell>
@@ -269,7 +273,7 @@ export default function RegisterPage() {
     <Suspense
       fallback={
         <div className="flex min-h-dvh items-center justify-center text-sm text-muted-foreground">
-          Loading registration…
+          Preparing a fresh page…
         </div>
       }
     >

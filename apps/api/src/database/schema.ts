@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  boolean,
   check,
   index,
   integer,
@@ -7,14 +8,13 @@ import {
   pgEnum,
   pgTable,
   primaryKey,
-  smallint,
   text,
   timestamp,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 
-export const userRoleEnum = pgEnum('user_role', ['AUTHOR', 'VIEWER', 'ADMIN']);
+export const userRoleEnum = pgEnum('user_role', ['AUTHOR', 'VIEWER', 'MODERATOR', 'ADMIN']);
 export const noteCategoryEnum = pgEnum('note_category', ['DAILY', 'LONG_TERM']);
 export const noteStatusEnum = pgEnum('note_status', [
   'DRAFT',
@@ -33,6 +33,7 @@ export const publishJobStatusEnum = pgEnum('publish_job_status', [
   'COMPLETED',
   'FAILED',
 ]);
+export const attachmentStatusEnum = pgEnum('attachment_status', ['UPLOADED', 'VERIFIED', 'FAILED']);
 export const auditOutcomeEnum = pgEnum('audit_outcome', ['SUCCESS', 'FAILURE']);
 export const auditSeverityEnum = pgEnum('audit_severity', ['INFO', 'WARN', 'ERROR']);
 
@@ -44,12 +45,20 @@ export const users = pgTable(
     passwordHash: text('password_hash').notNull(),
     name: text('name').notNull(),
     role: userRoleEnum('role').notNull().default('AUTHOR'),
-    timezone: text('timezone').notNull().default('UTC'),
+    /** Derived on the server from city and country; never accepted from the client. */
+    timezone: text('timezone').notNull().default('Asia/Dhaka'),
     phone: text('phone'),
     address: text('address'),
+    city: text('city'),
+    /** ISO 3166 alpha 2 code. */
+    country: text('country'),
+    trusted: boolean('trusted').notNull().default(false),
+    approvedCount: integer('approved_count').notNull().default(0),
     bio: text('bio'),
     profession: text('profession'),
     details: text('details'),
+    /** Access tokens issued before this instant are refused (other sessions after a password change). */
+    passwordChangedAt: timestamp('password_changed_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -87,12 +96,23 @@ export const notes = pgTable(
     content: text('content').notNull(),
     category: noteCategoryEnum('category').notNull(),
     status: noteStatusEnum('status').notNull().default('DRAFT'),
-    queuePosition: smallint('queue_position'),
+    /** Unique per author among QUEUED notes; no upper limit. */
+    queuePosition: integer('queue_position'),
     publishedAt: timestamp('published_at', { withTimezone: true }),
+    hiddenAt: timestamp('hidden_at', { withTimezone: true }),
+    hiddenBy: uuid('hidden_by').references(() => users.id, { onDelete: 'set null' }),
+    hiddenReason: text('hidden_reason'),
+    /** Error code of the last failed send; null after a successful send. */
+    lastErrorCode: text('last_error_code'),
+    /** Set by the announce cron once the live note was broadcast on the public channel. */
+    announcedAt: timestamp('announced_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    index('notes_hidden_idx')
+      .on(table.hiddenAt)
+      .where(sql`${table.hiddenAt} is not null`),
     index('notes_author_status_idx').on(table.authorId, table.status),
     index('notes_status_updated_idx').on(table.status, table.updatedAt),
     index('notes_category_idx').on(table.category),
@@ -101,10 +121,9 @@ export const notes = pgTable(
     uniqueIndex('notes_author_queue_position_unique')
       .on(table.authorId, table.queuePosition)
       .where(sql`${table.status} = 'QUEUED'`),
-    check(
-      'notes_queue_position_range',
-      sql`${table.queuePosition} is null or (${table.queuePosition} between 1 and 10)`,
-    ),
+    index('notes_unannounced_idx')
+      .on(table.publishedAt)
+      .where(sql`${table.status} = 'PUBLISHED' and ${table.announcedAt} is null`),
     check('notes_title_length', sql`char_length(${table.title}) between 3 and 200`),
   ],
 );
@@ -116,9 +135,7 @@ export const reviews = pgTable(
     noteId: uuid('note_id')
       .notNull()
       .references(() => notes.id, { onDelete: 'cascade' }),
-    adminId: uuid('admin_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'set null' }),
+    adminId: uuid('admin_id').references(() => users.id, { onDelete: 'set null' }),
     decision: reviewDecisionEnum('decision').notNull(),
     message: text('message').notNull().default(''),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -183,19 +200,64 @@ export const publishJobs = pgTable(
     noteId: uuid('note_id')
       .notNull()
       .references(() => notes.id, { onDelete: 'cascade' }),
+    /** BullMQ job id. Equals the note id, so several runs of one note share it. */
     bullJobId: text('bull_job_id'),
+    /** Post all batch this run belongs to (drip feed). */
+    batchId: uuid('batch_id'),
     status: publishJobStatusEnum('status').notNull().default('PENDING'),
     attempts: integer('attempts').notNull().default(0),
     lastError: text('last_error'),
+    errorCode: text('error_code'),
+    /** Original name of the image that stopped the run, if any. */
+    attachmentName: text('attachment_name'),
+    attemptLog: jsonb('attempt_log').$type<PublishAttemptLogEntry[]>().notNull().default([]),
+    /** When the run was handed to BullMQ. Null while it waits for its turn. */
+    dispatchedAt: timestamp('dispatched_at', { withTimezone: true }),
     startedAt: timestamp('started_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex('publish_jobs_bull_id_unique').on(table.bullJobId),
+    index('publish_jobs_bull_id_idx').on(table.bullJobId),
+    index('publish_jobs_batch_idx').on(table.batchId),
     index('publish_jobs_note_idx').on(table.noteId, table.createdAt),
     index('publish_jobs_status_idx').on(table.status, table.updatedAt),
+  ],
+);
+
+export interface PublishAttemptLogEntry {
+  attempt: number;
+  startedAt: string;
+  finishedAt: string | null;
+  outcome: 'COMPLETED' | 'FAILED';
+  errorCode: string | null;
+  attachmentName: string | null;
+}
+
+export const noteAttachments = pgTable(
+  'note_attachments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    noteId: uuid('note_id')
+      .notNull()
+      .references(() => notes.id, { onDelete: 'cascade' }),
+    publicId: text('public_id').notNull(),
+    url: text('url').notNull(),
+    format: text('format').notNull(),
+    bytes: integer('bytes').notNull(),
+    width: integer('width'),
+    height: integer('height'),
+    originalName: text('original_name'),
+    position: integer('position').notNull(),
+    status: attachmentStatusEnum('status').notNull().default('UPLOADED'),
+    errorCode: text('error_code'),
+    errorDetail: text('error_detail'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('note_attachments_note_idx').on(table.noteId, table.position),
+    uniqueIndex('note_attachments_public_id_unique').on(table.publicId),
   ],
 );
 
@@ -235,6 +297,7 @@ export type CommentRow = typeof comments.$inferSelect;
 export type ShareRow = typeof shares.$inferSelect;
 export type PublishJobRow = typeof publishJobs.$inferSelect;
 export type AuditLogRow = typeof auditLogs.$inferSelect;
+export type NoteAttachmentRow = typeof noteAttachments.$inferSelect;
 
 export type DatabaseSchema = {
   users: typeof users;
@@ -245,5 +308,6 @@ export type DatabaseSchema = {
   likes: typeof likes;
   shares: typeof shares;
   publishJobs: typeof publishJobs;
+  noteAttachments: typeof noteAttachments;
   auditLogs: typeof auditLogs;
 };

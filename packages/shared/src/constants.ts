@@ -4,7 +4,6 @@ export const QUEUE_NAME = 'notes-publish';
 export const JOB_PUBLISH_NOTE = 'publish-note';
 export const JOB_FINALIZE_PUBLISH = 'finalize-publish';
 
-export const DEFAULT_QUEUE_CAPACITY = 10;
 export const JOB_ATTEMPTS = 3;
 export const JOB_BACKOFF_MS = 5_000;
 
@@ -20,6 +19,16 @@ export const SSE_EVENTS = {
   notePublished: 'note.published',
   noteFailed: 'note.failed',
   noteReviewed: 'note.reviewed',
+  /** A publish attempt failed but BullMQ will try again. */
+  noteRetrying: 'note.retrying',
+  /** Progress of the running Post all batch (drip feed). */
+  queueBatch: 'queue.batch',
+  noteHidden: 'note.hidden',
+  noteUnhidden: 'note.unhidden',
+  /** Public channel (`GET /events/public`): new notes went live. */
+  notesAnnounced: 'notes.announced',
+  /** Public channel: first frame after connecting. */
+  ready: 'ready',
 } as const;
 export type SseEventName = (typeof SSE_EVENTS)[keyof typeof SSE_EVENTS];
 
@@ -29,7 +38,17 @@ export const redisKeys = {
   schedulerLock: 'emni:lock:scheduler:recover',
   authorChannel: (authorId: string) => `emni:events:author:${authorId}`,
   adminChannel: 'emni:events:admin',
+  publicChannel: 'emni:events:public',
+  /** Capped list of recent announcements, newest first. */
+  publicLog: 'emni:events:public:log',
+  announceLock: 'emni:lock:scheduler:announce',
+  mediaCleanupLock: 'emni:lock:scheduler:media',
 } as const;
+
+/** Most notes listed in one `notes.announced` event. */
+export const ANNOUNCE_MAX_NOTES = 5;
+/** Most rows a queue snapshot (SSE `snapshot` / `queue.updated`) carries. */
+export const QUEUE_SNAPSHOT_MAX_SLOTS = 100;
 
 export const PAGINATION_DEFAULT_LIMIT = 20;
 export const PAGINATION_MAX_LIMIT = 50;

@@ -1,164 +1,128 @@
-import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
-import { and, desc, eq, lt } from 'drizzle-orm';
+import { desc, eq, lt } from 'drizzle-orm';
 import type { Logger } from 'pino';
-import { JOB_ATTEMPTS, redisKeys } from '@emni/shared';
+import { redisKeys } from '@emni/shared';
 import { DatabaseService } from '../../database/database.module';
 import { auditLogs, notes, publishJobs } from '../../database/schema';
 import { LOGGER } from '../../common/logger';
 import { RedisService } from '../../common/redis/redis.module';
+import { withRedisLock } from '../../common/redis/redis-lock';
 import { AuditService } from '../audit/audit.service';
+import { AttachmentsService } from '../attachments/attachments.service';
 import { QueueService } from '../queue/queue.service';
+import { isStuckPublishJob } from '../queue/drip';
 
 const LOCK_TTL_MS = 240_000;
-const STALE_QUEUED_MS = 2 * 60_000;
-const RELEASE_LOCK_SCRIPT = `
-if redis.call("get", KEYS[1]) == ARGV[1] then
-  return redis.call("del", KEYS[1])
-end
-return 0
-`;
+const MEDIA_LOCK_TTL_MS = 50 * 60_000;
 
 interface RecoveryCounts {
-  queued: number;
+  chains: number;
   publishing: number;
-  failed: number;
 }
 
 @Injectable()
 export class RecoverySchedulerService {
   private readonly enabled: boolean;
   private readonly publishTimeoutMs: number;
+  private readonly jobTimeoutMs: number;
   private readonly auditRetentionDays: number;
 
   constructor(
     private readonly database: DatabaseService,
     private readonly redis: RedisService,
     private readonly queue: QueueService,
+    private readonly attachments: AttachmentsService,
     private readonly audit: AuditService,
     config: ConfigService,
     @Inject(LOGGER) private readonly logger: Logger,
   ) {
     this.enabled = config.get<string>('SCHEDULER_ENABLED') !== 'false';
     this.publishTimeoutMs = this.numberFromConfig(config, 'PUBLISH_TIMEOUT_MS', 600_000);
+    this.jobTimeoutMs = this.numberFromConfig(config, 'PUBLISH_JOB_TIMEOUT_MS', 120_000);
     this.auditRetentionDays = this.numberFromConfig(config, 'AUDIT_RETENTION_DAYS', 30);
   }
 
+  /** Every 5 minutes: restart stalled drip chains and stuck sends, prune the audit log. */
   @Cron('0 */5 * * * *')
   async tick(): Promise<void> {
     if (!this.enabled) return;
-
-    const token = randomUUID();
-    let acquired: string | null = null;
     try {
-      acquired = await this.redis.client.set(
-        redisKeys.schedulerLock,
-        token,
-        'PX',
-        LOCK_TTL_MS,
-        'NX',
-      );
+      const outcome = await withRedisLock(this.redis, redisKeys.schedulerLock, LOCK_TTL_MS, async () => {
+        this.logger.info({ event: 'scheduler.tick' }, 'Scheduler tick started');
+        const counts = await this.recover();
+        const total = counts.chains + counts.publishing;
+        if (total > 0) {
+          await this.audit.recordSystem({
+            action: 'queue.recovered',
+            outcome: 'SUCCESS',
+            severity: 'INFO',
+            messageCode: 'QUEUE_RECOVERED',
+            message: 'The scheduler sent stalled notes again.',
+            entityType: 'queue',
+            metadata: { ...counts, total },
+          });
+        }
+        this.logger.info({ event: 'scheduler.recovered', ...counts, total }, 'Scheduler recovery complete');
+        await this.pruneAuditLogs();
+      });
+      if (!outcome.ran) this.logger.info({ event: 'scheduler.lock_skipped' }, 'Scheduler tick skipped; lock held');
     } catch (error) {
-      this.logger.error(
-        { event: 'redis.command.failed', op: 'scheduler.lock', err: this.describe(error) },
-        'Could not acquire scheduler lock',
-      );
-      return;
+      this.logger.error({ event: 'scheduler.recovered', err: this.describe(error) }, 'Scheduler tick failed');
     }
+  }
 
-    if (acquired !== 'OK') {
-      this.logger.info({ event: 'scheduler.lock_skipped' }, 'Scheduler tick skipped; lock held');
-      return;
-    }
-
-    this.logger.info({ event: 'scheduler.tick' }, 'Scheduler tick started');
-
+  /** Every hour: delete emni/tmp images older than 24 hours that no note uses. */
+  @Cron('0 0 * * * *')
+  async cleanupMedia(): Promise<void> {
+    if (!this.enabled) return;
     try {
-      const counts = await this.recover();
-      const total = counts.queued + counts.publishing + counts.failed;
-
-      if (total > 0) {
-        await this.audit.recordSystem({
-          action: 'queue.recovered',
-          outcome: 'SUCCESS',
-          severity: 'INFO',
-          messageCode: 'QUEUE_RECOVERED',
-          message: `Recovered ${total} note(s) during scheduler tick`,
-          entityType: 'queue',
-          metadata: { ...counts, total },
-        });
-      }
-
-      this.logger.info({ event: 'scheduler.recovered', ...counts, total }, 'Scheduler recovery complete');
-
-      await this.pruneAuditLogs();
-    } catch (error) {
-      this.logger.error(
-        { event: 'scheduler.recovered', err: this.describe(error) },
-        'Scheduler tick failed',
+      const outcome = await withRedisLock(this.redis, redisKeys.mediaCleanupLock, MEDIA_LOCK_TTL_MS, () =>
+        this.attachments.cleanupTmp(),
       );
-    } finally {
-      await this.releaseLock(token);
-    }
-  }
-
-  private async recover(): Promise<RecoveryCounts> {
-    return {
-      queued: await this.recoverStaleQueued(),
-      publishing: await this.recoverStuckPublishing(),
-      failed: await this.recoverRetryableFailed(),
-    };
-  }
-
-  /** a) QUEUED with a missing/PENDING job and a note untouched for 2 minutes. */
-  private async recoverStaleQueued(): Promise<number> {
-    const cutoff = new Date(Date.now() - STALE_QUEUED_MS);
-    const candidates = await this.database.db
-      .select({ id: notes.id })
-      .from(notes)
-      .where(and(eq(notes.status, 'QUEUED'), lt(notes.updatedAt, cutoff)));
-
-    let recovered = 0;
-    for (const note of candidates) {
-      const latest = await this.latestJob(note.id);
-      if (latest && latest.status !== 'PENDING') continue;
-
-      try {
-        await this.queue.enqueueNote(note.id);
-        recovered += 1;
-      } catch (error) {
-        this.logger.error(
-          { event: 'queue.job.failed', noteId: note.id, reason: 'stale_queued', err: this.describe(error) },
-          'Could not re-enqueue stale queued note',
-        );
+      if (outcome.ran) {
+        this.logger.info({ event: 'media.cleanup', deleted: outcome.result }, 'Temporary images cleaned up');
       }
+    } catch (error) {
+      this.logger.error({ event: 'media.cleanup.failed', err: this.describe(error) }, 'Image cleanup failed');
     }
-    return recovered;
   }
 
-  /** b) PUBLISHING past the timeout with no active BullMQ worker. */
+  async recover(): Promise<RecoveryCounts> {
+    // Stuck sends first: they put their note back at the front of its chain.
+    const publishing = await this.recoverStuckPublishing();
+    const chains = await this.queue.recoverStalledChains();
+    return { chains, publishing };
+  }
+
+  /**
+   * PUBLISHING past the timeout whose BullMQ job is gone (missing, failed, completed)
+   * or still active beyond the job timeout goes back to waiting. Jobs waiting behind
+   * the limiter or between retries are left alone.
+   */
   private async recoverStuckPublishing(): Promise<number> {
-    const cutoff = new Date(Date.now() - this.publishTimeoutMs);
-    const candidates = await this.database.db
-      .select()
-      .from(notes)
-      .where(eq(notes.status, 'PUBLISHING'));
+    const cutoff = Date.now() - Math.max(this.publishTimeoutMs, this.jobTimeoutMs);
+    const candidates = await this.database.db.select().from(notes).where(eq(notes.status, 'PUBLISHING'));
 
     let recovered = 0;
     for (const note of candidates) {
-      const latest = await this.latestJob(note.id);
+      const [latest] = await this.database.db
+        .select()
+        .from(publishJobs)
+        .where(eq(publishJobs.noteId, note.id))
+        .orderBy(desc(publishJobs.createdAt))
+        .limit(1);
       const startedAt = latest?.startedAt ?? note.updatedAt;
-      if (startedAt.getTime() > cutoff.getTime()) continue;
+      if (startedAt.getTime() > cutoff) continue;
 
       try {
         const state = await this.queue.getJobState(note.id);
-        if (state === 'active') continue;
-
-        await this.queue.requeueNote(note.id, note.authorId);
-        await this.queue.enqueueNote(note.id);
-        recovered += 1;
+        // Waiting behind the limiter or resting between retries is not stuck.
+        if (!isStuckPublishJob(state)) continue;
+        await this.queue.removeNoteJob(note.id);
+        const requeued = await this.queue.requeueRun(note.id, note.authorId, latest?.finishedAt ? undefined : latest?.id);
+        if (requeued) recovered += 1;
       } catch (error) {
         this.logger.error(
           { event: 'queue.job.failed', noteId: note.id, reason: 'stuck_publishing', err: this.describe(error) },
@@ -169,64 +133,17 @@ export class RecoverySchedulerService {
     return recovered;
   }
 
-  /** c) FAILED with fewer than the maximum attempts still recorded. */
-  private async recoverRetryableFailed(): Promise<number> {
-    const candidates = await this.database.db.select().from(notes).where(eq(notes.status, 'FAILED'));
-
-    let recovered = 0;
-    for (const note of candidates) {
-      const latest = await this.latestJob(note.id);
-      if (latest && latest.attempts >= JOB_ATTEMPTS) continue;
-
-      try {
-        await this.queue.removeNoteJob(note.id);
-        await this.queue.requeueNote(note.id, note.authorId);
-        await this.queue.enqueueNote(note.id);
-        recovered += 1;
-      } catch (error) {
-        this.logger.error(
-          { event: 'queue.job.failed', noteId: note.id, reason: 'retryable_failed', err: this.describe(error) },
-          'Could not recover failed note',
-        );
-      }
-    }
-    return recovered;
-  }
-
-  /** d) Roll off audit rows older than the retention window. */
+  /** Roll off audit rows older than the retention window. */
   private async pruneAuditLogs(): Promise<void> {
     const cutoff = new Date(Date.now() - this.auditRetentionDays * 86_400_000);
     const deleted = await this.database.db
       .delete(auditLogs)
       .where(lt(auditLogs.createdAt, cutoff))
       .returning({ id: auditLogs.id });
-
-    // Housekeeping is a server concern, not an admin-facing event.
     this.logger.info(
       { event: 'scheduler.audit_pruned', deleted: deleted.length, retentionDays: this.auditRetentionDays },
       'Pruned expired audit rows',
     );
-  }
-
-  private async latestJob(noteId: string) {
-    const [row] = await this.database.db
-      .select()
-      .from(publishJobs)
-      .where(eq(publishJobs.noteId, noteId))
-      .orderBy(desc(publishJobs.createdAt))
-      .limit(1);
-    return row ?? null;
-  }
-
-  private async releaseLock(token: string): Promise<void> {
-    try {
-      await this.redis.client.eval(RELEASE_LOCK_SCRIPT, 1, redisKeys.schedulerLock, token);
-    } catch (error) {
-      this.logger.warn(
-        { event: 'redis.command.failed', op: 'scheduler.release', err: this.describe(error) },
-        'Could not release scheduler lock',
-      );
-    }
   }
 
   private numberFromConfig(config: ConfigService, key: string, fallback: number): number {

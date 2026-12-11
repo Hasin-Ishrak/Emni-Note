@@ -5,17 +5,20 @@ import {
   type ApiNotice,
   type ApiSuccess,
   type AuditLogDto,
+  type ChangePasswordInput,
   type CommentDto,
   type CreateNoteInput,
-  type ListAuditQuery,
+  type HiddenNoteDto,
   type ListCommentsQuery,
   type ListNotesQuery,
   type ListPublicNotesQuery,
-  type ListUsersQuery,
   type LoginInput,
+  type ModerationResultDto,
   type NoteDto,
   type NoteSummaryDto,
   type PageInfo,
+  type PageNumberInfo,
+  type PasswordChangedDto,
   type PublicUserDto,
   type QueueSnapshotDto,
   type RegisterInput,
@@ -108,7 +111,8 @@ export interface FieldErrors {
 }
 
 export function fieldErrorsFrom(error: unknown): FieldErrors | null {
-  if (!isApiError(error) || typeof error.details !== 'object' || error.details === null) return null;
+  if (!isApiError(error) || typeof error.details !== 'object' || error.details === null)
+    return null;
   const details = error.details as { formErrors?: unknown; fieldErrors?: unknown };
   const formErrors = Array.isArray(details.formErrors)
     ? details.formErrors.filter((item): item is string => typeof item === 'string')
@@ -412,34 +416,114 @@ export async function deleteNote(id: string): Promise<ApiNotice | undefined> {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Queue                                                                       */
+/* Queue, media and batches (round 3)                                          */
 /* -------------------------------------------------------------------------- */
 
-export async function getQueue(signal?: AbortSignal): Promise<QueueSnapshotDto> {
-  const res = await request<QueueSnapshotDto>('/queue', { signal });
+type QueueRow = import('@emni/shared').QueueRowDto;
+type QueueBatch = import('@emni/shared').QueueBatchDto;
+type QueueMoveInput = import('@emni/shared').MoveQueueItemInput;
+type QueueMoveResult = import('@emni/shared').QueueMoveResultDto;
+type PostAllResult = import('@emni/shared').PostAllResultDto;
+type MediaSignature = import('@emni/shared').MediaSignatureDto;
+type Attachment = import('@emni/shared').AttachmentDto;
+type RegisterAttachment = import('@emni/shared').RegisterAttachmentInput;
+
+/**
+ * `GET /queue`: the waiting room table, page based. Sending notes come first and
+ * `position` is the rank across all pages. Params: page, perPage, q, category.
+ */
+export function getQueuePage(
+  params: TableParams,
+  signal?: AbortSignal,
+): Promise<PagedList<QueueRow>> {
+  return requestPage<QueueRow>('/queue', params, signal);
+}
+
+/** `GET /queue/snapshot`: the same counts the SSE snapshot carries. */
+export async function getQueueSnapshot(signal?: AbortSignal): Promise<QueueSnapshotDto> {
+  const res = await request<QueueSnapshotDto>('/queue/snapshot', { signal });
   return res.data;
 }
 
+/** `GET /queue/batch`: the running or most recent Post all batch, or null. */
+export async function getQueueBatch(signal?: AbortSignal): Promise<QueueBatch | null> {
+  const res = await request<{ batch: QueueBatch | null }>('/queue/batch', { signal });
+  return res.data?.batch ?? null;
+}
+
+/** `PATCH /queue/:noteId/position`: one step (`to`) or "place before" (`beforeNoteId`). */
+export async function moveQueueItem(
+  noteId: string,
+  input: QueueMoveInput,
+): Promise<{ result: QueueMoveResult; notice?: ApiNotice }> {
+  const res = await request<QueueMoveResult>(`/queue/${noteId}/position`, {
+    method: 'PATCH',
+    body: input,
+  });
+  return { result: res.data, ...(res.notice ? { notice: res.notice } : {}) };
+}
+
+/** `POST /notes/:id/queue`: adds a draft, sent back or failed note to the waiting room. */
 export async function queueNote(noteId: string): Promise<ApiNotice | undefined> {
   const res = await request<unknown>(`/notes/${noteId}/queue`, { method: 'POST' });
   return res.notice;
 }
 
+/** `DELETE /notes/:id/queue`: takes a waiting note back to the drafts. */
 export async function dequeueNote(noteId: string): Promise<ApiNotice | undefined> {
   const res = await request<unknown>(`/notes/${noteId}/queue`, { method: 'DELETE' });
   return res.notice;
 }
 
-export async function reorderQueue(noteIds: string[]): Promise<ApiNotice | undefined> {
-  const res = await request<unknown>('/queue/reorder', {
-    method: 'PATCH',
-    body: { noteIds },
-  });
-  return res.notice;
+/** `POST /queue/post-all`: every waiting note joins the batch and goes out one by one. */
+export async function postAllQueue(): Promise<{ result: PostAllResult; notice?: ApiNotice }> {
+  const res = await request<PostAllResult>('/queue/post-all', { method: 'POST' });
+  return { result: res.data, ...(res.notice ? { notice: res.notice } : {}) };
 }
 
-export async function postAllQueue(): Promise<ApiNotice | undefined> {
-  const res = await request<unknown>('/queue/post-all', { method: 'POST' });
+/** `POST /notes/:id/retry`: a note that did not send goes back into the batch. */
+export async function retryNote(
+  noteId: string,
+): Promise<{ result: PostAllResult; notice?: ApiNotice }> {
+  const res = await request<PostAllResult>(`/notes/${noteId}/retry`, { method: 'POST' });
+  return { result: res.data, ...(res.notice ? { notice: res.notice } : {}) };
+}
+
+/** `POST /media/sign`: a signature for one direct upload. 503 MEDIA_NOT_CONFIGURED without storage. */
+export async function signMediaUpload(): Promise<MediaSignature> {
+  const res = await request<MediaSignature>('/media/sign', { method: 'POST' });
+  return res.data;
+}
+
+/** `GET /notes/:id/attachments`. */
+export async function getNoteAttachments(
+  noteId: string,
+  signal?: AbortSignal,
+): Promise<Attachment[]> {
+  const res = await request<Attachment[]>(`/notes/${noteId}/attachments`, { signal });
+  return Array.isArray(res.data) ? res.data : [];
+}
+
+/** `POST /notes/:id/attachments`: registers an image after its direct upload. */
+export async function addNoteAttachment(
+  noteId: string,
+  input: RegisterAttachment,
+): Promise<{ attachment: Attachment; notice?: ApiNotice }> {
+  const res = await request<Attachment>(`/notes/${noteId}/attachments`, {
+    method: 'POST',
+    body: input,
+  });
+  return { attachment: res.data, ...(res.notice ? { notice: res.notice } : {}) };
+}
+
+/** `DELETE /notes/:id/attachments/:attachmentId`. */
+export async function removeNoteAttachment(
+  noteId: string,
+  attachmentId: string,
+): Promise<ApiNotice | undefined> {
+  const res = await request<unknown>(`/notes/${noteId}/attachments/${attachmentId}`, {
+    method: 'DELETE',
+  });
   return res.notice;
 }
 
@@ -483,7 +567,10 @@ export async function unlikeNote(noteId: string): Promise<void> {
   await request<unknown>(`/notes/${noteId}/likes`, { method: 'DELETE' });
 }
 
-export async function recordShare(noteId: string, channel: ShareChannel): Promise<ApiNotice | undefined> {
+export async function recordShare(
+  noteId: string,
+  channel: ShareChannel,
+): Promise<ApiNotice | undefined> {
   const res = await request<unknown>(`/notes/${noteId}/shares`, {
     method: 'POST',
     body: { channel },
@@ -492,44 +579,65 @@ export async function recordShare(noteId: string, channel: ShareChannel): Promis
 }
 
 /* -------------------------------------------------------------------------- */
-/* Reviews                                                                     */
+/* Account, people, audit and moderation (round 2: page based tables)          */
 /* -------------------------------------------------------------------------- */
 
-export async function getPendingReviews(
-  params: { limit?: number; cursor?: string },
-  signal?: AbortSignal,
-): Promise<{ items: NoteSummaryDto[]; pageInfo: PageInfo }> {
-  const res = await request<NoteSummaryDto[]>('/reviews/pending', {
-    query: { limit: params.limit, cursor: params.cursor },
-    signal,
-  });
-  return { items: res.data, pageInfo: res.pageInfo ?? emptyPage };
+/** Rows plus page info, the shape the data table kit reads. */
+export interface PagedList<T> {
+  data: T[];
+  pageInfo: PageNumberInfo;
 }
 
-export async function reviewNote(
-  noteId: string,
-  input: ReviewNoteInput,
-): Promise<{ note: NoteDto; notice?: ApiNotice }> {
-  const res = await request<NoteDto>(`/notes/${noteId}/review`, {
-    method: 'POST',
+/** Query params for page based tables: page, perPage, sort (`field.desc`), q and filters. */
+export type TableParams = Record<string, string | number | boolean | undefined | null>;
+
+function isPageNumberInfo(value: unknown): value is PageNumberInfo {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as PageNumberInfo).page === 'number' &&
+    typeof (value as PageNumberInfo).total === 'number'
+  );
+}
+
+async function requestPage<T>(
+  path: string,
+  params: TableParams,
+  signal?: AbortSignal,
+): Promise<PagedList<T>> {
+  const res = await request<T[]>(path, { query: params, signal });
+  const data = Array.isArray(res.data) ? res.data : [];
+  const perPage = Number(params.perPage) || data.length || 20;
+  // Page based endpoints send PageNumberInfo in the same envelope slot as cursor info.
+  const rawPageInfo: unknown = res.pageInfo;
+  const pageInfo = isPageNumberInfo(rawPageInfo)
+    ? rawPageInfo
+    : {
+        page: Number(params.page) || 1,
+        perPage,
+        total: data.length,
+        pageCount: data.length === 0 ? 0 : 1,
+      };
+  return { data, pageInfo };
+}
+
+/** `PATCH /auth/password`. A wrong current password fails with INVALID_CURRENT_PASSWORD. */
+export async function changePassword(
+  input: ChangePasswordInput,
+): Promise<{ result: PasswordChangedDto; notice?: ApiNotice }> {
+  const res = await request<PasswordChangedDto>('/auth/password', {
+    method: 'PATCH',
     body: input,
   });
-  return { note: res.data, ...(res.notice ? { notice: res.notice } : {}) };
+  return { result: res.data, ...(res.notice ? { notice: res.notice } : {}) };
 }
 
-/* -------------------------------------------------------------------------- */
-/* Users                                                                       */
-/* -------------------------------------------------------------------------- */
-
-export async function getUsers(
-  params: Partial<ListUsersQuery>,
+/** `GET /users` (admin). Params: page, perPage, sort, q, role, trusted. */
+export function getUsersPage(
+  params: TableParams,
   signal?: AbortSignal,
-): Promise<{ items: PublicUserDto[]; pageInfo: PageInfo }> {
-  const res = await request<PublicUserDto[]>('/users', {
-    query: { limit: params.limit, cursor: params.cursor, role: params.role, q: params.q },
-    signal,
-  });
-  return { items: res.data, pageInfo: res.pageInfo ?? emptyPage };
+): Promise<PagedList<PublicUserDto>> {
+  return requestPage<PublicUserDto>('/users', params, signal);
 }
 
 export async function updateUserRole(
@@ -543,38 +651,87 @@ export async function updateUserRole(
   return { user: res.data, ...(res.notice ? { notice: res.notice } : {}) };
 }
 
+/** `PATCH /users/:id/trust` (admin). */
+export async function updateUserTrust(
+  userId: string,
+  trusted: boolean,
+): Promise<{ user: PublicUserDto; notice?: ApiNotice }> {
+  const res = await request<PublicUserDto>(`/users/${userId}/trust`, {
+    method: 'PATCH',
+    body: { trusted },
+  });
+  return { user: res.data, ...(res.notice ? { notice: res.notice } : {}) };
+}
+
 export async function deleteUser(userId: string): Promise<ApiNotice | undefined> {
   const res = await request<unknown>(`/users/${userId}`, { method: 'DELETE' });
   return res.notice;
 }
 
-/* -------------------------------------------------------------------------- */
-/* Audit                                                                       */
-/* -------------------------------------------------------------------------- */
-
-export async function getAuditLog(
-  params: Partial<ListAuditQuery>,
+/**
+ * `GET /audit` (admin). Params: page, perPage, sort (createdAt.desc), q, action,
+ * outcome, severity, actorId, entityType, days.
+ */
+export function getAuditPage(
+  params: TableParams,
   signal?: AbortSignal,
-): Promise<{ items: AuditLogDto[]; pageInfo: PageInfo }> {
-  const res = await request<AuditLogDto[]>('/audit', {
-    query: {
-      limit: params.limit,
-      cursor: params.cursor,
-      action: params.action,
-      outcome: params.outcome,
-      severity: params.severity,
-      actorId: params.actorId,
-      entityType: params.entityType,
-      days: params.days,
-    },
-    signal,
-  });
-  return { items: res.data, pageInfo: res.pageInfo ?? emptyPage };
+): Promise<PagedList<AuditLogDto>> {
+  return requestPage<AuditLogDto>('/audit', params, signal);
 }
 
 export async function getAuditActions(signal?: AbortSignal): Promise<string[]> {
   const res = await request<{ actions: string[] }>('/audit/actions', { signal });
   return res.data.actions;
+}
+
+/** `GET /moderation/pending` (moderator, admin). Sort: updatedAt, createdAt, title. */
+export function getModerationPending(
+  params: TableParams,
+  signal?: AbortSignal,
+): Promise<PagedList<NoteSummaryDto>> {
+  return requestPage<NoteSummaryDto>('/moderation/pending', params, signal);
+}
+
+/** `GET /moderation/hidden` (moderator, admin). Sort: hiddenAt, title. */
+export function getModerationHidden(
+  params: TableParams,
+  signal?: AbortSignal,
+): Promise<PagedList<HiddenNoteDto>> {
+  return requestPage<HiddenNoteDto>('/moderation/hidden', params, signal);
+}
+
+/** `POST /moderation/notes/:id/hide` with an optional reason. */
+export async function hideNote(
+  noteId: string,
+  reason?: string,
+): Promise<{ result: ModerationResultDto; notice?: ApiNotice }> {
+  const res = await request<ModerationResultDto>(`/moderation/notes/${noteId}/hide`, {
+    method: 'POST',
+    body: reason ? { reason } : {},
+  });
+  return { result: res.data, ...(res.notice ? { notice: res.notice } : {}) };
+}
+
+/** `POST /moderation/notes/:id/unhide`. */
+export async function unhideNote(
+  noteId: string,
+): Promise<{ result: ModerationResultDto; notice?: ApiNotice }> {
+  const res = await request<ModerationResultDto>(`/moderation/notes/${noteId}/unhide`, {
+    method: 'POST',
+  });
+  return { result: res.data, ...(res.notice ? { notice: res.notice } : {}) };
+}
+
+/** `POST /notes/:id/review`: approve or decline, with an optional message. */
+export async function reviewNote(
+  noteId: string,
+  input: ReviewNoteInput,
+): Promise<{ note: NoteDto; notice?: ApiNotice }> {
+  const res = await request<NoteDto>(`/notes/${noteId}/review`, {
+    method: 'POST',
+    body: input,
+  });
+  return { note: res.data, ...(res.notice ? { notice: res.notice } : {}) };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -638,4 +795,59 @@ export async function getHealthReady(signal?: AbortSignal): Promise<HealthReadyD
     });
   }
   return data;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Posts log and announcements (round 3)                                       */
+/* -------------------------------------------------------------------------- */
+
+type MyNoteCounts = import('@emni/shared').MyNoteCountsDto;
+type PublishRun = import('@emni/shared').PublishRunDto;
+type NotesAnnounced = import('@emni/shared').NotesAnnouncedEvent;
+
+/** One announcement as `GET /events/public/recent` lists it. `id` is the event id. */
+export type AnnouncementDto = NotesAnnounced & { id: string };
+
+/**
+ * `GET /notes/mine`: the writer's "My posts" log, page based.
+ * Params: page, perPage, sort (updatedAt.desc default, createdAt, publishedAt, title, status),
+ * q, status (comma separated), category, hidden (true or false).
+ */
+export function getMyNotesPage(
+  params: TableParams,
+  signal?: AbortSignal,
+): Promise<PagedList<NoteSummaryDto>> {
+  return requestPage<NoteSummaryDto>('/notes/mine', params, signal);
+}
+
+/** `GET /notes/mine/counts`: totals per status plus hidden, with no cap. */
+export async function getMyNoteCounts(signal?: AbortSignal): Promise<MyNoteCounts> {
+  const res = await request<MyNoteCounts>('/notes/mine/counts', { signal });
+  return res.data;
+}
+
+/** `GET /notes/:id/jobs`: every send of one note, newest first, with each attempt. */
+export async function getNoteJobs(noteId: string, signal?: AbortSignal): Promise<PublishRun[]> {
+  const res = await request<PublishRun[]>(`/notes/${noteId}/jobs`, { signal });
+  return Array.isArray(res.data) ? res.data : [];
+}
+
+/** `GET /events/public/recent`: recent announcements for the bell, newest first. */
+export async function getRecentAnnouncements(
+  limit = 20,
+  signal?: AbortSignal,
+): Promise<AnnouncementDto[]> {
+  const res = await request<AnnouncementDto[]>('/events/public/recent', {
+    query: { limit },
+    signal,
+  });
+  return Array.isArray(res.data) ? res.data : [];
+}
+
+/** `POST /moderation/announce-now` (admin): runs the announce step at once, for testing. */
+export async function announceNow(): Promise<NotesAnnounced | null> {
+  const res = await request<{ announced: NotesAnnounced | null }>('/moderation/announce-now', {
+    method: 'POST',
+  });
+  return res.data?.announced ?? null;
 }

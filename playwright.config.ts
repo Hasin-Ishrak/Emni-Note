@@ -1,5 +1,11 @@
 import { defineConfig } from '@playwright/test';
 
+// Emni's web defaults to 3100 because port 3000 belongs to another app on this
+// machine. The suite starts its own servers (`reuseExistingServer: false`) so it
+// can never silently reuse an unrelated app that happens to hold the port.
+const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:3100';
+const apiUrl = (process.env.SMOKE_API_URL ?? 'http://localhost:4000/api/v1').replace(/\/+$/, '');
+
 export default defineConfig({
   testDir: './e2e',
   timeout: 90_000,
@@ -9,7 +15,7 @@ export default defineConfig({
   retries: 0,
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
-    baseURL: 'http://localhost:3000',
+    baseURL,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'off',
@@ -17,14 +23,14 @@ export default defineConfig({
   webServer: [
     {
       command: 'pnpm --filter @emni/api dev',
-      url: 'http://localhost:4000/api/v1/health',
-      reuseExistingServer: true,
+      url: `${apiUrl}/health`,
+      reuseExistingServer: false,
       timeout: 180_000,
     },
     {
       command: 'pnpm --filter @emni/web dev',
-      url: 'http://localhost:3000',
-      reuseExistingServer: true,
+      url: baseURL,
+      reuseExistingServer: false,
       timeout: 180_000,
     },
   ],

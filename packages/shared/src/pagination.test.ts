@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { buildPageInfo, decodeCursor, encodeCursor } from './pagination';
+import {
+  buildPageInfo,
+  buildPageNumberInfo,
+  decodeCursor,
+  encodeCursor,
+  pageOffset,
+  pageQuerySchema,
+  parseSort,
+} from './pagination';
 
 describe('cursor pagination', () => {
   it('round-trips a timestamp and id', () => {
@@ -28,5 +36,35 @@ describe('cursor pagination', () => {
     );
     expect(lastPage.hasExtra).toBe(false);
     expect(lastPage.pageInfo.nextCursor).toBeNull();
+  });
+});
+
+describe('page pagination', () => {
+  it('applies defaults and coerces query strings', () => {
+    expect(pageQuerySchema.parse({})).toEqual({ page: 1, perPage: 20 });
+    expect(pageQuerySchema.parse({ page: '3', perPage: '50', sort: 'name.asc' })).toMatchObject({
+      page: 3,
+      perPage: 50,
+      sort: 'name.asc',
+    });
+    expect(pageQuerySchema.safeParse({ perPage: '500' }).success).toBe(false);
+    expect(pageQuerySchema.safeParse({ sort: 'name;drop' }).success).toBe(false);
+  });
+
+  it('accepts only allowed sort fields', () => {
+    const fallback = { field: 'createdAt', direction: 'desc' } as const;
+    expect(parseSort('name.asc', ['name', 'createdAt'], fallback)).toEqual({
+      field: 'name',
+      direction: 'asc',
+    });
+    expect(parseSort('password.asc', ['name', 'createdAt'], fallback)).toEqual(fallback);
+    expect(parseSort(undefined, ['name'], fallback)).toEqual(fallback);
+  });
+
+  it('computes offsets and page counts', () => {
+    expect(pageOffset(1, 20)).toBe(0);
+    expect(pageOffset(3, 20)).toBe(40);
+    expect(buildPageNumberInfo(1, 20, 0)).toEqual({ page: 1, perPage: 20, total: 0, pageCount: 0 });
+    expect(buildPageNumberInfo(2, 20, 41).pageCount).toBe(3);
   });
 });

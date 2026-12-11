@@ -2,6 +2,7 @@ import { Injectable, Optional } from '@nestjs/common';
 import { and, asc, eq, gt, or, type SQL } from 'drizzle-orm';
 import {
   buildPageInfo,
+  canModerate,
   decodeCursor,
   encodeCursor,
   type ListCommentsQuery,
@@ -28,6 +29,7 @@ import { EventBusPort, NoteCachePort } from '../../common/ports';
 import { AuditService } from '../audit/audit.service';
 import { noteCountColumns, toNoteSummary } from '../notes/notes.mapper';
 import { toReviewDto } from './reviews.mapper';
+import { TrustService } from '../trust/trust.service';
 
 export interface ReviewResult {
   review: ReviewDto;
@@ -68,6 +70,7 @@ export class ReviewsService {
   constructor(
     private readonly database: DatabaseService,
     private readonly audit: AuditService,
+    private readonly trust: TrustService,
     @Optional() private readonly cache?: NoteCachePort,
     @Optional() private readonly events?: EventBusPort,
   ) {}
@@ -156,10 +159,17 @@ export class ReviewsService {
           outcome: 'SUCCESS',
           severity: 'INFO',
           messageCode: approved ? 'NOTE_APPROVED' : 'NOTE_DECLINED',
-          message: approved ? 'Note approved and published.' : 'Note declined and returned.',
+          message: approved ? 'Note approved and published.' : 'Note sent back to its writer.',
           metadata: { decision: input.decision, message: input.message, title: updated.title },
           requestId: currentRequestId() ?? null,
         });
+
+        // Approvals build trust; a decline resets it. Same transaction as the review.
+        if (approved) {
+          await this.trust.recordApproval(tx, updated.authorId, noteId);
+        } else {
+          await this.trust.recordStrike(tx, updated.authorId, admin, 'declined', noteId);
+        }
 
         return { review, note: updated, authorName: found.authorName };
       });
@@ -222,7 +232,7 @@ export class ReviewsService {
       .limit(1);
     if (!note) throw new AppError('NOT_FOUND');
 
-    const canView = viewer?.role === 'ADMIN' || viewer?.id === note.authorId;
+    const canView = canModerate(viewer?.role) || viewer?.id === note.authorId;
     if (!canView) throw new AppError('NOT_FOUND');
 
     const conditions: SQL[] = [eq(reviews.noteId, noteId)];
@@ -238,7 +248,7 @@ export class ReviewsService {
     const rows = await this.database.db
       .select({ review: reviews, adminName: users.name })
       .from(reviews)
-      .innerJoin(users, eq(users.id, reviews.adminId))
+      .leftJoin(users, eq(users.id, reviews.adminId))
       .where(and(...conditions))
       .orderBy(asc(reviews.createdAt), asc(reviews.id))
       .limit(query.limit + 1);

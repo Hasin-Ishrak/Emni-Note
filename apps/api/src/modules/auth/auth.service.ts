@@ -1,8 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { hash, verify } from '@node-rs/argon2';
-import { and, eq, gt, isNull } from 'drizzle-orm';
-import type { LoginInput, PublicUserDto, RegisterInput, UpdateProfileInput } from '@emni/shared';
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import type {
+  ChangePasswordInput,
+  LoginInput,
+  PasswordChangedDto,
+  PublicUserDto,
+  RegisterInput,
+  UpdateProfileInput,
+} from '@emni/shared';
 import { DatabaseService } from '../../database/database.module';
 import { refreshTokens, users, type UserRow } from '../../database/schema';
 import { AppError } from '../../common/errors';
@@ -10,6 +17,8 @@ import { AuditService } from '../audit/audit.service';
 import { TokenService } from '../../common/security/token.service';
 import type { AuthenticatedUser } from '../../common/auth.types';
 import { toPublicUser } from './auth.mapper';
+import { refreshTokenPredatesPasswordChange, sessionLockKey } from './session.rules';
+import { DEFAULT_TIMEZONE, deriveTimezone } from '../../common/timezone/derive-timezone';
 
 export interface RequestMeta {
   ip: string | null;
@@ -62,7 +71,7 @@ export class AuthService {
           passwordHash,
           name: input.name,
           role: 'AUTHOR',
-          timezone: input.timezone,
+          timezone: DEFAULT_TIMEZONE,
         })
         .returning();
       if (!created) throw new AppError('INTERNAL');
@@ -142,6 +151,9 @@ export class AuthService {
     const now = new Date();
 
     return this.database.db.transaction(async (tx) => {
+      // Same lock as changePassword: a rotation either lands before the change (and is
+      // revoked by it) or after it (and is refused below).
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${sessionLockKey(payload.sub)}))`);
       const [found] = await tx
         .select({ token: refreshTokens, user: users })
         .from(refreshTokens)
@@ -157,6 +169,10 @@ export class AuthService {
         .for('update');
 
       if (!found || found.user.id !== payload.sub) throw new AppError('UNAUTHENTICATED');
+      if (refreshTokenPredatesPasswordChange(found.token.createdAt, found.user.passwordChangedAt)) {
+        await tx.update(refreshTokens).set({ revokedAt: now }).where(eq(refreshTokens.id, found.token.id));
+        throw new AppError('UNAUTHENTICATED');
+      }
 
       await tx
         .update(refreshTokens)
@@ -173,6 +189,7 @@ export class AuthService {
         expiresAt: new Date(now.getTime() + this.tokens.refreshTtlSeconds * 1000),
         ip: meta.ip,
         userAgent: meta.userAgent,
+        createdAt: now,
       });
 
       return {
@@ -221,14 +238,23 @@ export class AuthService {
   }
 
   async updateProfile(user: AuthenticatedUser, input: UpdateProfileInput): Promise<PublicUserDto> {
+    const [current] = await this.database.db
+      .select()
+      .from(users)
+      .where(eq(users.id, user.id))
+      .limit(1);
+    if (!current) throw new AppError('NOT_FOUND');
+
+    const blankToNull = (value: string): string | null => (value === '' ? null : value);
     const updates: Partial<
       Pick<
         UserRow,
         | 'name'
         | 'timezone'
-        | 'passwordHash'
         | 'phone'
         | 'address'
+        | 'city'
+        | 'country'
         | 'bio'
         | 'profession'
         | 'details'
@@ -238,13 +264,20 @@ export class AuthService {
       updatedAt: new Date(),
     };
     if (input.name !== undefined) updates.name = input.name;
-    if (input.timezone !== undefined) updates.timezone = input.timezone;
-    if (input.password !== undefined) updates.passwordHash = await hash(input.password);
     if (input.phone !== undefined) updates.phone = input.phone;
     if (input.address !== undefined) updates.address = input.address;
+    if (input.city !== undefined) updates.city = blankToNull(input.city);
+    if (input.country !== undefined) updates.country = blankToNull(input.country);
     if (input.bio !== undefined) updates.bio = input.bio;
     if (input.profession !== undefined) updates.profession = input.profession;
     if (input.details !== undefined) updates.details = input.details;
+
+    // Timezone is always derived from the stored address, never taken from the client.
+    const derived = deriveTimezone({
+      city: updates.city !== undefined ? updates.city : current.city,
+      country: updates.country !== undefined ? updates.country : current.country,
+    });
+    updates.timezone = derived.timezone;
 
     const [row] = await this.database.db
       .update(users)
@@ -253,7 +286,7 @@ export class AuthService {
       .returning();
     if (!row) throw new AppError('NOT_FOUND');
 
-    const fields = Object.keys(input).filter((key) => key !== 'password');
+    const fields = Object.keys(input);
 
     await this.audit.record({
       actor: { id: row.id, role: row.role },
@@ -264,10 +297,104 @@ export class AuthService {
       message: 'Profile updated.',
       entityType: 'user',
       entityId: row.id,
-      metadata: { fields },
+      metadata: {
+        fields,
+        ...(current.timezone !== row.timezone
+          ? { timezone: { from: current.timezone, to: row.timezone, source: derived.source } }
+          : {}),
+      },
     });
 
     return toPublicUser(row);
+  }
+
+  /**
+   * Changes the password after checking the current one. Every refresh token is
+   * revoked; the session that made the request gets a fresh refresh token (minted after
+   * the change) so it stays signed in.
+   */
+  async changePassword(
+    user: AuthenticatedUser,
+    input: ChangePasswordInput,
+    presentedRefresh: string | undefined,
+    meta: RequestMeta = { ip: null, userAgent: null },
+  ): Promise<PasswordChangedDto & { accessToken: string; refreshToken: string | null }> {
+    const [row] = await this.database.db
+      .select()
+      .from(users)
+      .where(eq(users.id, user.id))
+      .limit(1);
+    if (!row) throw new AppError('NOT_FOUND');
+
+    const valid = await verify(row.passwordHash, input.currentPassword).catch(() => false);
+    if (!valid) {
+      await this.audit.record({
+        actor: { id: row.id, role: row.role },
+        action: 'user.password_changed',
+        outcome: 'FAILURE',
+        severity: 'WARN',
+        messageCode: 'INVALID_CURRENT_PASSWORD',
+        message: 'Password change refused because the current password was wrong.',
+        entityType: 'user',
+        entityId: row.id,
+      });
+      throw new AppError('INVALID_CURRENT_PASSWORD');
+    }
+
+    const passwordHash = await hash(input.newPassword);
+    const keepHash = presentedRefresh ? this.tokens.hash(presentedRefresh) : null;
+    const now = new Date();
+
+    const { revoked, refreshToken } = await this.database.db.transaction(async (tx) => {
+      // Serialised with refresh rotation, so no token minted concurrently survives.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${sessionLockKey(user.id)}))`);
+      await tx
+        .update(users)
+        .set({ passwordHash, passwordChangedAt: now, updatedAt: now })
+        .where(eq(users.id, user.id));
+
+      const all = await tx
+        .update(refreshTokens)
+        .set({ revokedAt: now })
+        .where(
+          and(eq(refreshTokens.userId, user.id), isNull(refreshTokens.revokedAt), gt(refreshTokens.expiresAt, now)),
+        )
+        .returning({ id: refreshTokens.id, tokenHash: refreshTokens.tokenHash });
+
+      const kept = keepHash ? all.some((token) => token.tokenHash === keepHash) : false;
+      let fresh: string | null = null;
+      if (kept) {
+        fresh = this.tokens.signRefresh(row.id, row.role, randomUUID());
+        await tx.insert(refreshTokens).values({
+          userId: row.id,
+          tokenHash: this.tokens.hash(fresh),
+          expiresAt: new Date(now.getTime() + this.tokens.refreshTtlSeconds * 1000),
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+          createdAt: now,
+        });
+      }
+      return { revoked: all.filter((token) => token.tokenHash !== keepHash), refreshToken: fresh };
+    });
+
+    await this.audit.record({
+      actor: { id: row.id, role: row.role },
+      action: 'user.password_changed',
+      outcome: 'SUCCESS',
+      severity: 'INFO',
+      messageCode: 'user.password_changed',
+      message: 'Password changed. Other sessions were signed out.',
+      entityType: 'user',
+      entityId: row.id,
+      metadata: { signedOutSessions: revoked.length, keptCurrentSession: Boolean(refreshToken) },
+    });
+
+    return {
+      signedOutSessions: revoked.length,
+      refreshToken,
+      // Issued after password_changed_at, so this session's access token stays valid.
+      accessToken: this.tokens.signAccess(row.id, row.role),
+    };
   }
 
   private async issueSession(user: UserRow, meta: RequestMeta): Promise<SessionTokens> {
@@ -275,12 +402,15 @@ export class AuthService {
     const refreshToken = this.tokens.signRefresh(user.id, user.role, jti);
     const accessToken = this.tokens.signAccess(user.id, user.role);
 
+    const now = new Date();
     await this.database.db.insert(refreshTokens).values({
       userId: user.id,
       tokenHash: this.tokens.hash(refreshToken),
-      expiresAt: new Date(Date.now() + this.tokens.refreshTtlSeconds * 1000),
+      expiresAt: new Date(now.getTime() + this.tokens.refreshTtlSeconds * 1000),
       ip: meta.ip,
       userAgent: meta.userAgent,
+      // API clock, the same one password_changed_at uses.
+      createdAt: now,
     });
 
     return { accessToken, refreshToken };

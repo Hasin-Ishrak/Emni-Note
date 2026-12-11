@@ -61,7 +61,7 @@ function LoginContent() {
     setSubmitting(true);
     try {
       const signedIn = await login(parsed.data);
-      toast.success('Signed in. The desk is yours.');
+      toast.success('Welcome back. Your desk is just as you left it.');
       router.replace(next ?? homeForRole(signedIn.role));
     } catch (error) {
       const fields = fieldErrorsFrom(error);
@@ -86,8 +86,8 @@ function LoginContent() {
 
   return (
     <AuthShell
-      title="Sign in to your desk."
-      description="Sign in to get back to your notes."
+      title="Welcome back."
+      description="Sign in to return to your drafts, your queue and your readers."
       footer={
         <p>
           New here?{' '}
@@ -97,16 +97,21 @@ function LoginContent() {
           >
             Open a desk
           </Link>
-          . Reading stays open without an account.
+          . Reading stays open to everyone.
         </p>
       }
     >
-      <form ref={formRef} onSubmit={(event) => void handleSubmit(event)} noValidate className="space-y-5">
+      <form
+        ref={formRef}
+        onSubmit={(event) => void handleSubmit(event)}
+        noValidate
+        className="space-y-5"
+      >
         {formError && (
           <div
             role="alert"
             aria-live="assertive"
-            className="rounded-sm border border-destructive/35 bg-destructive/5 px-3.5 py-3 text-sm leading-relaxed text-foreground"
+            className="rounded-xl border border-destructive/30 bg-destructive/5 px-3.5 py-3 text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]"
           >
             {formError}
           </div>
@@ -130,7 +135,7 @@ function LoginContent() {
             }}
             aria-invalid={Boolean(errors.email)}
             aria-describedby={errors.email ? 'login-email-error' : undefined}
-            placeholder="you@example.com…"
+            placeholder="you@example.com"
             disabled={submitting || isLoading}
           />
           {errors.email && (
@@ -195,7 +200,7 @@ export default function LoginPage() {
     <Suspense
       fallback={
         <div className="flex min-h-dvh items-center justify-center text-sm text-muted-foreground">
-          Loading sign in…
+          Opening the door…
         </div>
       }
     >

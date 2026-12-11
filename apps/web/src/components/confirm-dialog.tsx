@@ -54,7 +54,7 @@ export function ConfirmDialog({
             disabled={pending}
           >
             {pending && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
-            {pending ? 'Working…' : confirmLabel}
+            {pending ? 'One moment…' : confirmLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

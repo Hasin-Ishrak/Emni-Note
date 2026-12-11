@@ -1,185 +1,251 @@
-# Emni Blog
+<div align="center">
 
-A notes desk for authors: write notes, line up to ten in a queue, and publish the whole queue with a live, animated progress bar. RBAC, admin review, background publishing, cron recovery, and Redis caching are built in.
+# ✒️ Emni Blog
 
-## Stack
+**A quiet desk for daily notes and long reads.**
+Write slowly, line your notes up in a waiting room, and let them go out one by one, with care.
 
-| Layer | Choice |
-| --- | --- |
-| Monorepo | pnpm workspaces + Turborepo |
-| Web | Next.js 15 App Router, TypeScript, Tailwind, shadcn-style primitives, TanStack Query, Framer Motion, Tiptap |
-| API | NestJS 11, Drizzle ORM, PostgreSQL 16 |
-| Queue | BullMQ via `@nestjs/bullmq` + Redis 7 |
-| Scheduler | `@nestjs/schedule` cron, Redis lock |
-| Realtime | SSE via `@Sse()` + Redis pub/sub |
-| Validation | zod, shared package |
-| Logging | pino + AsyncLocalStorage request context |
-| Auth | JWT access + rotating refresh, httpOnly cookies, argon2id |
+![Next.js](https://img.shields.io/badge/Next.js-16-000?logo=nextdotjs)
+![React](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=000)
+![NestJS](https://img.shields.io/badge/NestJS-11-e0234e?logo=nestjs)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169e1?logo=postgresql&logoColor=fff)
+![Redis](https://img.shields.io/badge/Redis-7-dc382d?logo=redis&logoColor=fff)
+![BullMQ](https://img.shields.io/badge/BullMQ-5-ea4c89)
+![Drizzle](https://img.shields.io/badge/Drizzle-ORM-c5f74f?logo=drizzle&logoColor=000)
+![pnpm](https://img.shields.io/badge/pnpm-12.28-f69220?logo=pnpm&logoColor=fff)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=fff)
 
-## Quick start
+[Features](#-features) · [Tech stack](#-tech-stack) · [Quick start](#-quick-start) · [System design](#-system-design) · [Edge cases](#-edge-cases-we-handle) · [API](#-api-at-a-glance) · [Troubleshooting](#-troubleshooting)
+
+</div>
+
+---
+
+## 📖 Contents
+
+- [Features](#-features)
+- [Tech stack](#-tech-stack)
+- [Quick start](#-quick-start)
+- [Demo accounts](#-demo-accounts)
+- [Roles and permissions](#-roles-and-permissions)
+- [System design](#-system-design)
+  - [Architecture](#architecture)
+  - [Publishing pipeline (queue + worker)](#publishing-pipeline-queue--worker)
+  - [Image uploads (Cloudinary)](#image-uploads-cloudinary)
+  - [Scheduled jobs (cron)](#scheduled-jobs-cron)
+  - [Live updates (SSE)](#live-updates-sse)
+  - [Caching](#caching)
+  - [Authentication and sessions](#authentication-and-sessions)
+- [Edge cases we handle](#-edge-cases-we-handle)
+- [Error messages](#-error-messages)
+- [API at a glance](#-api-at-a-glance)
+- [Web pages](#-web-pages)
+- [Environment variables](#-environment-variables)
+- [Scripts](#-scripts)
+- [Testing](#-testing)
+- [Project layout](#-project-layout)
+- [Database and migrations](#-database-and-migrations)
+- [Troubleshooting](#-troubleshooting)
+- [Before going to production](#-before-going-to-production)
+
+---
+
+## ✨ Features
+
+|     | Feature              | What it means                                                                                                  |
+| :-: | -------------------- | -------------------------------------------------------------------------------------------------------------- |
+| 📝  | **Rich editor**      | Tiptap editor with drafts. Each note is either a _Daily note_ or a _Long read_.                                |
+| 🖼️  | **Images**           | Up to 3 images per note, uploaded straight from the browser to Cloudinary, shown as a gallery.                 |
+| ⏳  | **Waiting room**     | An unlimited queue. Reorder notes one at a time, then **Send all**: notes go out one by one in the background. |
+| 🛰️  | **Send desk**        | A small floating panel animates the note being sent instead of a plain progress bar.                           |
+| 🔁  | **Clear failures**   | Every failed send shows a plain reason (for example "This image is larger than 5 MB") and can be retried.      |
+| 🛡️  | **Moderation desk**  | Moderators and admins approve or decline with an optional message, and hide or unhide live notes.              |
+| 🌟  | **Trusted writers**  | After 3 approved notes a writer publishes without review. A decline or hide resets that.                       |
+| 🔔  | **Announcements**    | Every 10 minutes new posts are announced to everyone through a live bell.                                      |
+| 🕰️  | **Derived timezone** | Worked out from city and country. No address means Asia/Dhaka.                                                 |
+| 🔐  | **Password change**  | Needs the current password. Ends every other session at once, including open live connections.                 |
+| 👥  | **Admin tools**      | Users table (role, trust, delete), plain language audit log, page based tables with search and sort.           |
+| 📚  | **My posts**         | A paged log of every note you wrote, with its status and history.                                              |
+| 💬  | **Reader actions**   | Comment, like and share published notes. Anonymous visitors can read and share.                                |
+| 🎞️  | **Motion**           | Framer Motion for enter and exit, GSAP for the send desk timeline. Respects reduced motion.                    |
+| 🌗  | **Themes**           | Light, dark or system.                                                                                         |
+
+---
+
+## 🧰 Tech stack
+
+### Monorepo
+
+| Tool                      | Why                                                                                                             |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| **pnpm 12.28 workspaces** | Fast, strict installs. One lockfile for every package.                                                          |
+| **Turborepo**             | Runs `dev`, `build`, `lint`, `test` across packages in the right order and caches results.                      |
+| **`@emni/shared`**        | zod schemas, DTO types, error messages, labels and constants shared by API and web, so both sides always agree. |
+
+### Backend (`apps/api`)
+
+| Library                       | Used for                                                                              |
+| ----------------------------- | ------------------------------------------------------------------------------------- |
+| **NestJS 11**                 | Modules, controllers, guards, dependency injection.                                   |
+| **Drizzle ORM** + `pg`        | Type safe SQL close to plain Postgres, migrations from `drizzle-kit`.                 |
+| **PostgreSQL 16**             | Source of truth: users, notes, reviews, jobs, audit. Transactions and advisory locks. |
+| **Redis 7** (`ioredis`)       | BullMQ storage, pub/sub for live events, cron locks, the Daily note cache.            |
+| **BullMQ** (`@nestjs/bullmq`) | Background publish worker with retries, backoff and rate limiting.                    |
+| **`@nestjs/schedule`**        | Cron jobs: announce, recovery, image cleanup.                                         |
+| **SSE** (`@Sse()`)            | Live queue progress, moderation updates and the public bell.                          |
+| **`@node-rs/argon2`**         | Password hashing (argon2id).                                                          |
+| **JWT** + httpOnly cookies    | Access token plus rotating refresh token.                                             |
+| **`@nestjs/throttler`**       | Rate limiting: 240 requests per minute, 20 per minute on sign in and register.        |
+| **helmet**, CSRF guard        | Security headers and double submit CSRF protection.                                   |
+| **`sanitize-html`**           | Cleans note HTML on write and again on read.                                          |
+| **`city-timezones`**          | Offline city and country to timezone lookup.                                          |
+| **pino**                      | Structured logs with request ids, secrets redacted.                                   |
+| **zod**                       | Request validation and environment validation at boot.                                |
+| **Cloudinary REST**           | Image storage through a small adapter, no SDK.                                        |
+
+### Frontend (`apps/web`)
+
+| Library                                    | Used for                                                                        |
+| ------------------------------------------ | ------------------------------------------------------------------------------- |
+| **Next.js 16** (App Router, Turbopack)     | Pages, layouts, server and client components.                                   |
+| **React 19**                               | UI.                                                                             |
+| **TanStack Query**                         | Fetching, caching and refreshing server data.                                   |
+| **TanStack Table v8**                      | The data table kit for users, audit log, waiting room, moderation and My posts. |
+| **nuqs**                                   | Keeps table page, sort and search in the URL so links and the back button work. |
+| **Tiptap**                                 | Rich text editor.                                                               |
+| **Tailwind CSS 3** + **shadcn/ui** (Radix) | Design system and accessible primitives.                                        |
+| **Framer Motion**                          | Component enter, exit and layout animation.                                     |
+| **GSAP** + `@gsap/react`                   | The send desk timeline animation.                                               |
+| **sonner**                                 | Toasts.                                                                         |
+
+### Tooling
+
+| Tool                                     | Used for                                                 |
+| ---------------------------------------- | -------------------------------------------------------- |
+| **Docker Compose**                       | Postgres and Redis with health checks and named volumes. |
+| **Vitest**                               | Unit tests in every package.                             |
+| **Smoke script** (`scripts/smoke.mjs`)   | 134 checks against a live API.                           |
+| **Playwright**                           | Browser end to end tests.                                |
+| **ESLint**, **Prettier**, **TypeScript** | Lint, format, strict types.                              |
+
+---
+
+## 🚀 Quick start
+
+**You need:** Node 22 or newer, pnpm 12, Docker Desktop (running).
 
 ```bash
-# 1. install
+# 1. install everything
 pnpm install
 
-# 2. env (already created locally; copy for a fresh clone)
-cp .env.example .env        # fill POSTGRES_PASSWORD, JWT secrets
+# 2. create your env file, then fill POSTGRES_PASSWORD, the JWT secrets and (optionally) Cloudinary
+cp .env.example .env            # PowerShell: Copy-Item .env.example .env
 
-# 3. postgres + redis
-pnpm db:up                  # compose publishes 5433 (pg) and 6380 (redis)
+# 3. start Postgres (5433) and Redis (6380)
+pnpm db:up
 
-# 4. schema + demo data
+# 4. create the schema and demo data
 pnpm db:migrate
 pnpm db:seed
 
-# 5. run both apps
-pnpm dev                    # web :3000, api :4000
-```
-
-Open http://localhost:3000. The API lives at http://localhost:4000/api/v1, readiness at `/api/v1/health/ready`.
-
-### Demo accounts
-
-All demo accounts use the password `1234` (the password minimum was lowered to 4 at the owner's
-request; raise it before any real deployment).
-
-| Role | Email | Password | Notes |
-| --- | --- | --- | --- |
-| ADMIN | `admin@gmail.com` | `1234` | renamed from `admin@emni.dev`, history kept |
-| ADMIN | `moderator@gmail.com` | `1234` | moderator account; RBAC has three roles, so it carries ADMIN rights |
-| AUTHOR | `user@gmail.com` | `1234` | renamed from `author@emni.dev`, owns the demo notes |
-| VIEWER | `viewer@emni.dev` | `1234` | read, comment, like, share |
-
-Re-running `pnpm db:seed` resets these four demo passwords back to `1234` and renames legacy
-addresses if they still exist.
-
-## Ports
-
-| Service | Host port | Why |
-| --- | --- | --- |
-| Postgres | `5433` | a local PostgreSQL 19 already owns 5432 |
-| Redis | `6380` | another project already owns 6379 |
-| API | `4000` | |
-| Web | `3000` | |
-
-Change `DATABASE_URL` / `REDIS_URL` in `.env` if you free the default ports.
-
-## Run it in VS Code
-
-Prerequisites: **Node 22+**, **pnpm 10+**, **Docker Desktop** running, **VS Code**.
-
-1. `File → Open Folder…` and open this folder (`D:\demo\Emni Blog`).
-2. Open the integrated terminal with `` Ctrl+` `` (PowerShell is fine).
-3. Run, once per checkout:
-
-```powershell
-pnpm install
-Copy-Item .env.example .env   # skip if .env already exists
-pnpm db:up                    # Postgres on 5433, Redis on 6380
-pnpm db:migrate
-pnpm db:seed
-```
-
-4. Start both apps:
-
-```powershell
+# 5. run API and web together
 pnpm dev
 ```
 
-5. Open **http://localhost:3000**. The API is on **http://localhost:4000/api/v1**, readiness on
-   `/api/v1/health/ready`. `Ctrl+C` stops both watchers; `pnpm db:down` stops the containers.
+| Service                      | URL                                       |
+| ---------------------------- | ----------------------------------------- |
+| Web                          | http://localhost:3100                     |
+| API                          | http://localhost:4000/api/v1              |
+| Liveness                     | http://localhost:4000/api/v1/health       |
+| Readiness (Postgres + Redis) | http://localhost:4000/api/v1/health/ready |
 
-Useful variations:
+> **Why 3100?** The web app deliberately stays off port `3000`, which is often held by another app.
+> Postgres and Redis use `5433` and `6380` for the same reason.
 
-| Goal | Command |
-| --- | --- |
-| API only | `pnpm --filter @emni/api dev` |
-| Web only | `pnpm --filter @emni/web dev` |
-| Re-apply schema | `pnpm db:migrate` |
-| Reset demo credentials (and re-seed notes if empty) | `pnpm db:seed` |
-| Unit tests | `pnpm test` |
-| API integration suite (API must be running) | `pnpm test:smoke` |
-| Browser e2e (API + web must be running) | `pnpm test:e2e` |
-| Fresh database (destroys data) | `docker compose down -v; pnpm db:up; pnpm db:migrate; pnpm db:seed` |
+> **One API per Redis.** Only one API may consume the publishing queue (`emni:notes-publish`).
+> Two APIs on the same Redis would split the queue and race the same jobs.
+> The API also refuses to start if the database migrations do not match the bundled migration journal.
 
-Recommended VS Code extensions: **ESLint**, **Prettier**, **Tailwind CSS IntelliSense**.
+Stop everything with `Ctrl+C`, then `pnpm db:down` for the containers.
 
-Notes:
+---
 
-- `.env` is gitignored and already contains the local database password and JWT secrets. Never commit it.
-- Turbo builds `packages/shared` before the API and web start, so there is no separate build step.
-- If `pnpm dev` reports `EADDRINUSE`, another dev server is already running on 3000 or 4000; stop it or
-  use the single-app commands above.
-- Compose deliberately publishes Postgres on **5433** and Redis on **6380** because 5432/6379 are used
-  by other projects on this machine.
+## 🔑 Demo accounts
 
-## Verification
+Every demo account uses the password **`1234`**.
 
-| Check | Command | Current result |
-| --- | --- | --- |
-| Unit tests (shared catalog, cursor, sanitizer, cache TTL) | `pnpm test` | 14 passing |
-| Typecheck (all workspaces) | `pnpm typecheck` | clean |
-| Lint | `pnpm lint` | clean |
-| Build | `pnpm build` | clean |
-| API integration (auth, cap, worker, review, SSE, cache, audit) | `pnpm test:smoke` | 33/33 checks |
-| Browser e2e | `pnpm test:e2e` | 2 passing (Playwright Chromium) |
-| Queue timing (API must be running) | `pnpm test:queue` | ~2.0 s to `PENDING_REVIEW` |
+| Role         | Email                 | What to try                                                               |
+| ------------ | --------------------- | ------------------------------------------------------------------------- |
+| ✍️ Author    | `user@gmail.com`      | Write a note, add images, fill the waiting room, press **Send all**.      |
+| 🛡️ Moderator | `moderator@gmail.com` | Approve, decline, hide and unhide in the moderation desk.                 |
+| 👑 Admin     | `admin@gmail.com`     | Users table, trust toggle, audit log, plus everything a moderator can do. |
+| 👀 Viewer    | `viewer@emni.dev`     | Read, comment, like and share.                                            |
 
-`pnpm test:smoke` registers a throwaway author, runs the full lifecycle against the live API, and
-deletes the author at the end, so the demo data is never touched. It expects `pnpm dev` (or a
-production API) to be running.
+Running `pnpm db:seed` again resets these passwords to `1234`. It is idempotent.
 
-## Scripts
+---
 
-| Command | What it does |
-| --- | --- |
-| `pnpm dev` | build shared, then run web + api with watch |
-| `pnpm build` | production build of every workspace |
-| `pnpm lint` / `pnpm typecheck` | workspace-wide checks |
-| `pnpm test` | unit + integration tests |
-| `pnpm test:e2e` | Playwright suite |
-| `pnpm db:generate` | generate a Drizzle migration from schema changes |
-| `pnpm db:migrate` | apply migrations |
-| `pnpm db:seed` | seed demo accounts and notes (idempotent) |
-| `pnpm format` | Prettier write |
+## 🧭 Roles and permissions
 
-## Architecture
+Access control is **role based** (guards check the role) with **attribute checks** on top (rules check ownership, note status, trust and hidden state).
+
+| Capability                           | Viewer |   Author   | Moderator | Admin |
+| ------------------------------------ | :----: | :--------: | :-------: | :---: |
+| Read published notes                 |   ✓    |     ✓      |     ✓     |   ✓   |
+| Comment, like, share                 |   ✓    |     ✓      |     ✓     |   ✓   |
+| Write and edit own notes, add images |        |     ✓      |     ✓     |   ✓   |
+| Waiting room and Send all            |        |     ✓      |     ✓     |   ✓   |
+| Own notes skip review                |        | if trusted |     ✓     |   ✓   |
+| Read any note                        |        |            |     ✓     |   ✓   |
+| Approve, decline, hide, unhide       |        |            |     ✓     |   ✓   |
+| Announce now                         |        |            |           |   ✓   |
+| Users, roles, trust, delete          |        |            |           |   ✓   |
+| Audit log, moderate comments         |        |            |           |   ✓   |
+
+**Trusted writers.** Each approval adds 1 to `users.approved_count`. At `TRUST_THRESHOLD` (default 3) the writer becomes trusted. A decline or a hide sets `trusted=false` and `approved_count=0`. Admins can switch trust by hand. Every change is written to the audit log.
+
+---
+
+## 🏗️ System design
+
+### Architecture
 
 ```mermaid
 flowchart LR
-  subgraph Web
-    UI[Next.js App Router]
-    Q[TanStack Query]
-    SSE[EventSource]
+  subgraph Browser
+    UI[Next.js app]
+    TQ[TanStack Query]
+    ES[EventSource]
   end
-  subgraph API
-    AUTH[Auth + RBAC]
+  subgraph API[NestJS API]
+    AUTH[Auth + guards]
     NOTES[Notes]
+    ATT[Attachments]
     QUEUE[Queue producer]
     WORKER[Publish worker]
-    REVIEW[Admin review]
-    AUDIT[Audit + pino]
-    CACHE[Note cache]
-    CRON[Recovery cron]
+    MOD[Moderation + trust]
+    CRON[Schedulers]
     EVENTS[SSE hub]
+    CACHE[Note cache]
   end
-  PG[(Postgres 16)]
-  RD[(Redis 7)]
-  BQ[(BullMQ notes-publish)]
-  UI --> Q --> AUTH & NOTES & QUEUE & REVIEW & AUDIT
-  SSE --> EVENTS
+  PG[(PostgreSQL)]
+  RD[(Redis)]
+  BQ[(BullMQ)]
+  CL[(Cloudinary)]
+
+  UI --> TQ --> AUTH & NOTES & ATT & QUEUE & MOD
+  ES --> EVENTS
+  UI -- signed upload --> CL
+  ATT --> CL
   QUEUE --> BQ --> WORKER
-  WORKER --> PG
-  WORKER --> CACHE
-  WORKER --> EVENTS
-  EVENTS --> RD
-  CRON --> RD
-  CRON --> BQ
+  WORKER --> PG & CL & EVENTS
+  CRON --> BQ & RD & PG & CL
+  EVENTS <--> RD
   NOTES --> CACHE --> RD
-  AUTH & NOTES & REVIEW & AUDIT --> PG
+  AUTH & NOTES & MOD --> PG
 ```
 
-### Publish flow
+### Publishing pipeline (queue + worker)
 
 ```mermaid
 sequenceDiagram
@@ -189,132 +255,338 @@ sequenceDiagram
   participant Q as BullMQ
   participant W as Worker
   participant S as SSE
+
   A->>API: POST /queue/post-all
-  API->>DB: publish_jobs PENDING (tx)
-  API->>Q: add jobId=noteId x N
-  API-->>A: 202 { enqueued }
+  API->>DB: one publish_jobs row per note (same batch_id)
+  API->>Q: add only the FIRST note (drip feed)
+  API-->>A: 202 accepted
   Q->>W: job
-  W->>DB: note PUBLISHING, job ACTIVE
-  W->>S: note.publishing (progress)
-  W->>W: simulated publish
-  W->>DB: PENDING_REVIEW (or PUBLISHED)
-  W->>S: note.published
-  S-->>A: segmented bar releases slot
-  Note over A,S: admin approves PENDING_REVIEW → PUBLISHED
+  W->>DB: note PUBLISHING
+  W->>S: progress event → send desk animates
+  W->>W: verify and move images, publish
+  W->>DB: PUBLISHED (trusted) or PENDING_REVIEW
+  W->>S: done event
+  W->>Q: add the NEXT note
 ```
 
-### Review flow
+| Setting          | Value                                    | Why                                                                                                 |
+| ---------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Queue size       | unlimited                                | Writers can line up as many notes as they like.                                                     |
+| Drip feed        | one live job per author                  | One writer cannot flood the worker; others still get turns. Serialised by a Postgres advisory lock. |
+| Concurrency      | 3 jobs at once                           | Spreads load across writers.                                                                        |
+| Rate limit       | 5 jobs per second                        | Protects Cloudinary and the database.                                                               |
+| Retries          | 3 attempts, exponential backoff from 5 s | Rides out short outages.                                                                            |
+| Permanent errors | `UnrecoverableError`, no retry           | Bad content or a missing image will never succeed, so we stop at once.                              |
+| Job timeout      | `PUBLISH_JOB_TIMEOUT_MS` (2 min)         | A hung attempt fails with `PUBLISH_TIMEOUT` and retries.                                            |
 
-The publish job ends at `PENDING_REVIEW`. An administrator approves or declines with an **optional**
-message; approving with an empty message is allowed and the author still sees the decision. Review
-messages are private to the author and admins.
+Every attempt is stored on its `publish_jobs` row (`attempt_log`, `error_code`, `attachment_name`, `dispatched_at`), so the waiting room can say exactly which image failed and why.
 
-### Profile
+### Image uploads (Cloudinary)
 
-Every signed-in role has a **Profile** page (`/profile`): display name, phone, address, profession,
-bio, free-form details, timezone, and an optional new password. Email is read-only.
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant API
+  participant C as Cloudinary
+  participant W as Worker
 
-### Audit log
+  B->>API: POST /media/sign (note id)
+  API-->>B: signature (checks owner, count, config)
+  B->>C: upload file to emni/tmp (direct, signed)
+  C-->>B: public_id
+  B->>API: POST /notes/:id/attachments { publicId }
+  API->>C: fetch asset, check format and size
+  API-->>B: attachment saved
+  Note over W,C: at publish time
+  W->>C: verify, move to emni/notes/{noteId}, update asset_folder
+```
 
-Admin-only, newest first, with plain-language actions ("Signed in", "Reviewed a note"). Severity,
-entity ids, message codes, and raw JSON are intentionally hidden. Housekeeping (retention pruning)
-runs on the server and is not written to the admin log.
+- Files never pass through our server, so it stays light.
+- Allowed: **jpg, jpeg, png, webp, gif**, up to **5 MB** each, **3** per note.
+- Only ids inside `emni/tmp/` are accepted, and any `..` is rejected.
+- Leave the `CLOUDINARY_*` variables empty to turn images off. Notes without images still work.
 
-### Notes cache policy
+### Scheduled jobs (cron)
 
-| Category | Behaviour |
-| --- | --- |
-| `DAILY` | cache-aside in Redis, TTL until end of day in the requester's timezone, invalidated on write |
-| `LONG_TERM` | never cached, read from Postgres |
+Every cron takes a Redis lock first (`SET NX PX` + Lua release), so it runs once even with several API instances.
 
-Keys: `emni:cache:note:{id}`, version `emni:cache:ver:notes:{authorId}`. List endpoints intentionally bypass the cache because cursor pagination makes list keys unstable.
+| Schedule     | Lock                           | What it does                                                                                                                                                                                            |
+| ------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every 10 min | `emni:lock:scheduler:announce` | Finds live, not hidden notes with `announced_at` empty, marks them and publishes them on `emni:events:public`. Admins can also trigger it with `POST /moderation/announce-now`.                         |
+| Every 5 min  | `emni:lock:scheduler:recover`  | Puts truly stuck `PUBLISHING` notes back in line, restarts chains with nothing live in BullMQ, prunes audit rows older than `AUDIT_RETENTION_DAYS`. Leaves jobs that are just waiting or delayed alone. |
+| Every hour   | `emni:lock:scheduler:media`    | Deletes images in `emni/tmp` older than 24 hours that belong to no note.                                                                                                                                |
 
-### Recovery cron
+### Live updates (SSE)
 
-Runs every five minutes behind `emni:lock:scheduler:recover` (SET NX PX + Lua release):
+| Stream                      | Who             | Carries                                                    |
+| --------------------------- | --------------- | ---------------------------------------------------------- |
+| `GET /events/stream`        | signed in users | queue progress, review results, moderation updates         |
+| `GET /events/public`        | everyone        | new post announcements for the bell                        |
+| `GET /events/public/recent` | everyone        | the last announcements, so the bell is filled on page load |
 
-1. `QUEUED` notes never enqueued (older than 2 min).
-2. `PUBLISHING` notes past `PUBLISH_TIMEOUT_MS` whose BullMQ job is not active.
-3. `FAILED` notes with fewer than 3 attempts.
-4. Prune `audit_logs` older than `AUDIT_RETENTION_DAYS` (default 30).
+Events go through Redis pub/sub, so every API instance can deliver them. Streams send a heartbeat and are closed if the user's password changes.
 
-Safe across multiple API instances because every mutation re-checks current state and jobs are added with `jobId = noteId`.
+### Caching
 
-## RBAC
+| Note type      | Behaviour                                                                                                                             |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| **Daily note** | Cache aside in Redis. Lives until the end of the day in the reader's timezone (1 minute to 1 day). Cleared whenever the note changes. |
+| **Long read**  | Never cached. Always read from Postgres.                                                                                              |
 
-| Capability | AUTHOR | VIEWER | ADMIN |
-| --- | :---: | :---: | :---: |
-| Read published notes | ✓ | ✓ | ✓ |
-| Comment / like / share | ✓ | ✓ | ✓ |
-| CRUD own notes | ✓ | | |
-| Queue + post all (max 10) | ✓ | | |
-| Read any note | | | ✓ |
-| Approve / decline with message | | | ✓ |
-| Manage users and roles | | | ✓ |
-| Moderate comments | | | ✓ |
-| Audit log | | | ✓ |
+Only the single note endpoint is cached. Lists skip the cache because cursor pagination makes list keys unstable. If Redis fails, reads fall back to Postgres quietly. Turn caching off with `CACHE_ENABLED=false`.
 
-Anonymous visitors can read published notes and share them; commenting, liking, and dashboard access require a session.
+### Authentication and sessions
 
-## Error and notice messages
+- **Access token** (15 min) and **refresh token** (7 days) in httpOnly cookies. Refresh tokens rotate on every use.
+- **CSRF:** double submit cookie, checked by a global guard.
+- **Password change** (`PATCH /auth/password`) needs the current password and:
+  - sets `password_changed_at`, so the guard refuses any token issued earlier (tokens carry `iatMs`);
+  - revokes every other refresh token;
+  - closes the user's other open SSE streams on the next heartbeat;
+  - gives the current device fresh cookies, so you stay signed in.
+- Refresh and password change share an advisory lock, so they can never race.
 
-`packages/shared/src/messages.ts` is the single source of truth. Every API error returns:
+---
+
+## 🧯 Edge cases we handle
+
+**Queue and publishing**
+
+- A note removed from the waiting room at the last second is not published.
+- A fast retry cannot be overwritten by the dying job's failure handler.
+- `markActive` only moves notes that are still in a sendable state.
+- The recovery cron never re-queues a note that was just published, and never treats a waiting or delayed job as stuck.
+- A server restart mid batch: the recovery cron restarts the chain within 5 minutes.
+- Final failures are never retried by the cron. The writer chooses **Retry**.
+- Several sends of the same note share one BullMQ job id, so duplicates cannot pile up.
+
+**Images**
+
+- Path traversal in `publicId` (`..`) or ids outside `emni/tmp` are rejected, so nobody can take over or delete someone else's image.
+- Wrong format, too large, or a fourth image each get their own error code.
+- An upload that never finished is caught at publish time (`ATTACHMENT_UPLOAD_INCOMPLETE`).
+- Images on an approved note cannot be swapped. Only the owner can remove an image.
+- Orphan uploads are cleaned up after 24 hours.
+- Cloudinary down, rate limited or wrong keys map to `STORAGE_UNAVAILABLE`, `STORAGE_RATE_LIMITED` and `STORAGE_AUTH_FAILED`. The first two retry; wrong keys do not.
+
+**Moderation and visibility**
+
+- Hidden notes disappear from feeds, reads, comments, likes, shares, the cache and the announcement bell. The writer still sees them with the reason.
+- Review messages are private. Public reads always return `reviews: []`.
+- Deleting an admin who left reviews keeps the reviews and shows "Former admin".
+- Old posts are not announced when the feature first runs (migration backfills `announced_at`).
+
+**Accounts**
+
+- Wrong current password returns `400 INVALID_CURRENT_PASSWORD`, not `401`, so the app does not sign you out.
+- Timezone is never taken from the client. Unknown city in a multi zone country falls back to that country's most populous city.
+- Environment is validated at boot. A bad `TRUST_THRESHOLD` stops the API with a clear message.
+- Stale `AUTO_APPROVE` or `QUEUE_CAPACITY` values in an old `.env` are ignored.
+
+**Interface**
+
+- Long titles and words never overflow their boxes.
+- No raw enum values, underscores or dashes in user facing copy (enforced by a unit test on `messages.ts`).
+- Dates read like "11 Dec 2026".
+- Cancelled requests do not surface as errors.
+- Animations respect the system's reduced motion setting.
+
+---
+
+## 💬 Error messages
+
+`packages/shared/src/messages.ts` is the single source of truth. Every API error has the same shape:
 
 ```json
-{ "error": { "code": "QUEUE_FULL", "userMessage": "Your queue is full (10 of 10)...", "hint": "...", "requestId": "..." } }
+{
+  "error": {
+    "code": "ATTACHMENT_TOO_LARGE",
+    "userMessage": "This image is larger than 5 MB.",
+    "hint": "Try a smaller image.",
+    "requestId": "..."
+  }
+}
 ```
 
-Every successful mutation can return `notice: { code, tone, text }`, which the web app shows as a toast. The admin audit log stores the operator-facing sentence and the same `requestId`, so a UI message can be traced to a server log line.
+The `requestId` also appears in the server log and the audit log, so any message on screen can be traced to its log line.
 
-## Observability
+| Group      | Codes                                                                                                                                     |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Images     | `ATTACHMENT_TOO_LARGE`, `ATTACHMENT_TYPE_NOT_ALLOWED`, `ATTACHMENT_LIMIT_REACHED`, `ATTACHMENT_UPLOAD_INCOMPLETE`, `MEDIA_NOT_CONFIGURED` |
+| Storage    | `STORAGE_UNAVAILABLE`, `STORAGE_AUTH_FAILED`, `STORAGE_RATE_LIMITED`                                                                      |
+| Publishing | `NOTE_CONTENT_INVALID`, `PUBLISH_TIMEOUT`, `JOB_FAILED`                                                                                   |
+| Account    | `INVALID_CURRENT_PASSWORD`                                                                                                                |
 
-- Structured pino logs in the API terminal: `http.request`, `db.connect`, `redis.connect`, `cache.hit`, `cache.miss`, `queue.job.*`, `scheduler.*`, `audit.recorded`.
-- Redacted fields: cookies, authorization headers, passwords, tokens.
-- `/api/v1/health` liveness, `/api/v1/health/ready` Postgres + Redis latency.
-- Admin UI: **Audit log** page with filters and a system-health strip.
+---
 
-Set `LOG_PRETTY=false` for JSON logs in containers, `LOG_LEVEL=debug` for cache hit/miss detail.
+## 🔌 API at a glance
 
-## Neon (optional)
+Base URL: `/api/v1`. Tables use page pagination `{ data, pageInfo: { page, perPage, total, pageCount } }`. The public feed uses cursor pagination.
 
-The app uses plain `pg`, so Neon works without code changes:
+| Area             | Endpoints                                                                                                                                                                                                    |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Auth**         | `POST /auth/register` · `POST /auth/login` · `POST /auth/refresh` · `POST /auth/logout` · `GET /auth/csrf` · `GET /auth/me` · `PATCH /auth/me` · `PATCH /auth/password`                                      |
+| **Notes**        | `GET /notes/public` · `GET /notes/public/:id` · `GET /notes/mine` · `GET /notes/mine/counts` · `GET /notes/:id` · `GET /notes/:id/jobs` · `PATCH /notes/:id` · `DELETE /notes/:id` · `POST /notes/:id/retry` |
+| **Images**       | `POST /media/sign` · `GET /notes/:id/attachments` · `POST /notes/:id/attachments` · `DELETE /notes/:id/attachments/:attachmentId`                                                                            |
+| **Waiting room** | `GET /queue` · `GET /queue/snapshot` · `GET /queue/batch` · `POST /notes/:id/queue` · `DELETE /notes/:id/queue` · `PATCH /queue/:noteId/position` · `POST /queue/post-all`                                   |
+| **Moderation**   | `GET /moderation/pending` · `GET /moderation/hidden` · `POST /notes/:id/review` · `POST /moderation/notes/:id/hide` · `POST /moderation/notes/:id/unhide` · `POST /moderation/announce-now`                  |
+| **Users**        | `GET /users` · `PATCH /users/:id/role` · `PATCH /users/:id/trust` · `DELETE /users/:id`                                                                                                                      |
+| **Audit**        | `GET /audit` · `GET /audit/actions`                                                                                                                                                                          |
+| **Social**       | `GET/POST /notes/:id/comments` · `DELETE /comments/:id` · `/notes/:id/likes` · `/notes/:id/shares`                                                                                                           |
+| **Live**         | `GET /events/stream` · `GET /events/public` · `GET /events/public/recent`                                                                                                                                    |
+| **Health**       | `GET /health` · `GET /health/ready`                                                                                                                                                                          |
 
-```dotenv
-DATABASE_URL=postgres://user:pass@ep-xxx-pooler.region.aws.neon.tech/emni?sslmode=require
-DIRECT_DATABASE_URL=postgres://user:pass@ep-xxx.region.aws.neon.tech/emni?sslmode=require
+---
+
+## 🗺️ Web pages
+
+| Path                                                 | Who                | Page                                         |
+| ---------------------------------------------------- | ------------------ | -------------------------------------------- |
+| `/`                                                  | everyone           | Public feed with Daily and Long read filters |
+| `/notes/[id]`                                        | everyone           | Reading view with gallery, comments, likes   |
+| `/login`, `/register`                                | guests             | Sign in and sign up                          |
+| `/dashboard`                                         | writers            | Overview                                     |
+| `/dashboard/notes/new`, `/dashboard/notes/[id]/edit` | writers            | Editor with images                           |
+| `/dashboard/queue`                                   | writers            | Waiting room                                 |
+| `/dashboard/posts`                                   | writers            | My posts log                                 |
+| `/profile`                                           | signed in          | Profile, address, password                   |
+| `/moderation/review`, `/moderation/hidden`           | moderators, admins | Moderation desk                              |
+| `/admin/users`, `/admin/audit-log`                   | admins             | Users and audit log                          |
+| `/admin/review`                                      |                    | Redirects to `/moderation/review`            |
+
+---
+
+## ⚙️ Environment variables
+
+Copy `.env.example` to `.env`. **Never commit `.env`.**
+
+| Variable                                                                                           | Default                            | Meaning                                                       |
+| -------------------------------------------------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------- |
+| `API_PORT`                                                                                         | `4000`                             | API port                                                      |
+| `WEB_ORIGIN`                                                                                       | `http://localhost:3100`            | Allowed CORS origin                                           |
+| `POSTGRES_PASSWORD`                                                                                |                                    | Password for the Docker Postgres                              |
+| `DATABASE_URL`                                                                                     | `postgres://…@localhost:5433/emni` | App connection (pooled on Neon)                               |
+| `DIRECT_DATABASE_URL`                                                                              | same                               | Used by `drizzle-kit` only                                    |
+| `REDIS_URL`                                                                                        | `redis://localhost:6380`           | Redis                                                         |
+| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`                                                          |                                    | Long random strings                                           |
+| `ACCESS_TOKEN_TTL`, `REFRESH_TOKEN_TTL`                                                            | `15m`, `7d`                        | Token lifetimes                                               |
+| `COOKIE_DOMAIN`, `COOKIE_SECURE`                                                                   | `localhost`, `false`               | Cookie settings (`true` behind HTTPS)                         |
+| `TRUST_THRESHOLD`                                                                                  | `3`                                | Approvals before a writer is trusted (1 to 1000)              |
+| `SCHEDULER_ENABLED`                                                                                | `true`                             | Turn all crons on or off                                      |
+| `PUBLISH_SIMULATED_MS`                                                                             | `1200`                             | Simulated send time, so the animation is visible              |
+| `PUBLISH_TIMEOUT_MS`                                                                               | `600000`                           | When the recovery cron treats a note as stuck                 |
+| `PUBLISH_JOB_TIMEOUT_MS`                                                                           | `120000`                           | Time limit for one publish attempt                            |
+| `AUDIT_RETENTION_DAYS`                                                                             | `30`                               | Audit prune window                                            |
+| `CACHE_ENABLED`                                                                                    | `true`                             | Daily note cache                                              |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, `CLOUDINARY_UPLOAD_PRESET` | empty                              | Image storage. The signed preset's folder must be `emni/tmp`. |
+| `LOG_LEVEL`, `LOG_PRETTY`                                                                          | `debug`, `true`                    | Logging                                                       |
+| `NEXT_PUBLIC_API_URL`                                                                              | `http://localhost:4000/api/v1`     | Where the web app calls the API                               |
+
+---
+
+## 📜 Scripts
+
+| Command                                        | What it does                                                                                 |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `pnpm dev`                                     | Build shared, then run API and web with watch                                                |
+| `pnpm build`                                   | Production build of every package                                                            |
+| `pnpm lint` · `pnpm typecheck` · `pnpm format` | Code quality                                                                                 |
+| `pnpm test`                                    | Unit tests (Vitest)                                                                          |
+| `pnpm test:smoke`                              | 134 checks against a running API                                                             |
+| `pnpm test:e2e`                                | Playwright browser tests (starts its own API on 4000 and web on 3100, stop `pnpm dev` first) |
+| `pnpm test:queue`                              | Queue timing check                                                                           |
+| `pnpm db:up` · `pnpm db:down`                  | Start or stop Postgres and Redis                                                             |
+| `pnpm db:generate`                             | Create a migration from schema changes                                                       |
+| `pnpm db:migrate`                              | Apply migrations                                                                             |
+| `pnpm db:seed`                                 | Demo accounts and notes (safe to run again)                                                  |
+
+Fresh database (deletes all data): `docker compose down -v; pnpm db:up; pnpm db:migrate; pnpm db:seed`
+
+---
+
+## 🧪 Testing
+
+| Check            | Command                         | Result                                      |
+| ---------------- | ------------------------------- | ------------------------------------------- |
+| Typecheck        | `pnpm typecheck`                | ✅ clean                                    |
+| Lint             | `pnpm lint`                     | ✅ clean                                    |
+| Unit tests       | `pnpm test`                     | ✅ 136 passing (shared 15, web 15, api 106) |
+| Web build        | `pnpm --filter @emni/web build` | ✅                                          |
+| Smoke (live API) | `pnpm test:smoke`               | ✅ 134 / 134                                |
+
+The smoke script signs up a throwaway writer, runs the whole lifecycle (auth, queue, worker, review, trust, hide, SSE, cache, images, audit), uploads and deletes one tiny test image, then deletes the writer. Demo data is never touched.
+
+---
+
+## 📁 Project layout
+
+```
+emni-blog/
+├── apps/
+│   ├── api/                    NestJS API
+│   │   ├── drizzle/            SQL migrations + meta snapshots
+│   │   └── src/
+│   │       ├── common/         config, guards, logger, redis, timezone, ports
+│   │       ├── database/       Drizzle schema and seed
+│   │       └── modules/        auth, users, notes, attachments, media, queue,
+│   │                           publishing, moderation, trust, reviews, announce,
+│   │                           scheduler, events, cache, audit, comments,
+│   │                           likes, shares, health
+│   └── web/                    Next.js app
+│       └── src/
+│           ├── app/            routes (public, dashboard, moderation, admin)
+│           ├── components/     data-table, editor, media, send-desk,
+│           │                   notifications, motion, ui
+│           └── lib/            api client, labels, format, motion, events
+├── packages/shared/            zod schemas, DTOs, messages, labels, constants
+├── scripts/                    smoke and queue timing scripts
+├── e2e/                        Playwright tests
+├── docs/                       attention log, naming decisions
+└── docker-compose.yml          Postgres 16 + Redis 7
 ```
 
-The app uses the **pooled** URL; `drizzle-kit` uses the **direct** URL because PgBouncer transaction pooling breaks migrations. Pool is capped at 8 connections with a 10s connect timeout; Neon cold starts are tolerated by the readiness probe.
+---
 
-## Environment
+## 🗄️ Database and migrations
 
-See `.env.example`. Notable flags:
+- Schema lives in `apps/api/src/database/schema.ts`.
+- `pnpm db:generate` compares the schema with the latest snapshot and writes a new SQL file to `apps/api/drizzle/`.
+- `apps/api/drizzle/meta/*_snapshot.json` are Drizzle's record of the schema after each migration. **Keep them and commit them.** Without them the next migration is generated wrong.
+- Why **PostgreSQL**: related data, transactions, foreign keys and advisory locks keep publishing and sessions correct.
+- Why **Drizzle**: full TypeScript types, SQL you can read, no code generation step, light at runtime.
+- Why **Docker**: the same Postgres and Redis versions on every machine with one command.
+- **Neon** works without code changes: use the pooled URL for `DATABASE_URL` and the direct URL for `DIRECT_DATABASE_URL`.
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `AUTO_APPROVE` | `false` | job ends at `PENDING_REVIEW`; `true` publishes immediately |
-| `SCHEDULER_ENABLED` | `true` | recovery cron on/off |
-| `PUBLISH_SIMULATED_MS` | `1200` | simulated publish duration |
-| `PUBLISH_TIMEOUT_MS` | `600000` | stuck `PUBLISHING` threshold |
-| `QUEUE_CAPACITY` | `10` | hard queue cap |
-| `AUDIT_RETENTION_DAYS` | `30` | audit prune window |
-| `CACHE_ENABLED` | `true` | DAILY cache toggle |
+---
 
-## Project layout
+## 🩺 Troubleshooting
 
-```
-apps/api     NestJS API, Drizzle schema/migrations, BullMQ worker, cron, SSE
-apps/web     Next.js app (public feed, dashboard, queue, admin)
-packages/shared  zod schemas, enums, messages, cursor pagination, SSE types
-docs         naming decisions, attention log, ADRs, phase handoffs
-```
+| Symptom                             | Fix                                                                                                                                     |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `password authentication failed`    | `DATABASE_URL` must match `POSTGRES_PASSWORD`. If you changed the password after the first start: `docker compose down -v; pnpm db:up`. |
+| `EADDRINUSE`                        | Something already runs on 3100 or 4000. Stop it, or change `API_PORT`, `WEB_ORIGIN` and `NEXT_PUBLIC_API_URL` together.                 |
+| Images say "not configured"         | Fill all four `CLOUDINARY_*` values and restart the API.                                                                                |
+| Upload fails with a signature error | The upload preset must be **signed** and its folder `emni/tmp`.                                                                         |
+| Waiting room seems stuck            | The recovery cron fixes it within 5 minutes, or press **Retry** on the failed note.                                                     |
+| Bell or progress never updates      | Check `/events/stream` or `/events/public` in the network tab. `WEB_ORIGIN` must match the web URL exactly.                             |
+| Cache never hits                    | Only single Daily notes are cached.                                                                                                     |
+| `next-env.d.ts` shows as changed    | The dev server rewrites it. Discard the change.                                                                                         |
 
-## Troubleshooting
+---
 
-| Symptom | Fix |
-| --- | --- |
-| `password authentication failed` | `.env` `DATABASE_URL` must match `POSTGRES_PASSWORD`; recreate the volume if the password changed after first boot: `docker compose down -v && pnpm db:up` |
-| Port already in use | Compose already avoids 5432/6379; change `5433`/`6380` if needed |
-| Queue stuck after restart | The cron recovers within 5 minutes, or re-run `POST /queue/post-all` |
-| SSE not updating | Check the network tab for `/events/stream`; cookies must be sent (`withCredentials`) and CORS origin must match `WEB_ORIGIN` |
-| Cache never hits | DAILY notes only, and only the single-note endpoint is cached |
+## 🚢 Before going to production
+
+- [ ] Raise the password minimum back to 8 in `packages/shared/src/schemas.ts` (lowered to 4 for the demo).
+- [ ] Rotate every secret and the database password.
+- [ ] Set `COOKIE_SECURE=true` and a real `COOKIE_DOMAIN`.
+- [ ] Replace the simulated publish (`PUBLISH_SIMULATED_MS`) with a real target if needed.
+- [ ] Set `LOG_PRETTY=false` for JSON logs.
+- [ ] Remove or change the demo accounts.
+
+<div align="center">
+
+---
+
+_Made with patience, one note at a time._
+
+</div>

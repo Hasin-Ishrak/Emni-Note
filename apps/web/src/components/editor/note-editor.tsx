@@ -5,12 +5,13 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertCircle,
   ArrowLeft,
-  Eye,
   EyeOff,
+  Eye,
+  Hourglass,
   Loader2,
   Save,
-  Send,
   Sparkles,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -45,6 +46,9 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
+import { categoryLongLabel } from '@/lib/labels';
+import { describeMediaErrorParts } from '@/components/media/media-errors';
+import { NoteImages } from '@/components/editor/note-images';
 
 interface Snapshot {
   title: string;
@@ -162,7 +166,7 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
 
       if (queueNotice?.text) toast.success(queueNotice.text);
       else if (saveNotice?.text) toast.success(saveNotice.text);
-      else toast.success('Saved.');
+      else toast.success('Saved. Your words are safe.');
 
       if (queueError) {
         toast.error(queueError);
@@ -190,7 +194,7 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
     setFormError(null);
 
     if (!hasContent(content)) {
-      setContentError('Write something before saving. Even one sentence is enough.');
+      setContentError('Write something first. Even one sentence is enough.');
       return;
     }
 
@@ -226,7 +230,7 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
       <div className="space-y-4">
         <Button variant="ghost" onClick={handleBack}>
           <ArrowLeft className="size-4" aria-hidden="true" />
-          All notes
+          Back to your desk
         </Button>
         <QueryError error={noteQuery.error} onRetry={() => void noteQuery.refetch()} />
       </div>
@@ -235,14 +239,18 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
 
   const queueBlockedReason =
     status === 'QUEUED'
-      ? 'This note is already in the queue.'
+      ? 'This note is already in the waiting room.'
       : status === 'PUBLISHING'
-        ? 'This note is publishing right now.'
+        ? 'This note is on its way out right now.'
         : status === 'PENDING_REVIEW'
-          ? 'This note is waiting for an administrator to review it.'
+          ? 'This note is with a reviewer. You will hear back soon.'
           : status === 'PUBLISHED'
-            ? 'This note is already published.'
+            ? 'This note is live. Changes you save go out with it.'
             : null;
+  const failure =
+    status === 'FAILED' && note?.lastErrorCode
+      ? describeMediaErrorParts(note.lastErrorCode)
+      : null;
   const canQueue = !queueBlockedReason && (!status || QUEUEABLE.includes(status));
   const words = wordCount(content);
   const saveLabel = status && status !== 'DRAFT' ? 'Save changes' : 'Save draft';
@@ -254,9 +262,9 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
           <div className="flex flex-wrap items-center gap-3">
             <Button variant="ghost" size="sm" onClick={handleBack}>
               <ArrowLeft className="size-4" aria-hidden="true" />
-              All notes
+              Your desk
             </Button>
-            {status && <StatusBadge status={status} />}
+            {status && <StatusBadge status={status} hiddenAt={note?.hiddenAt} />}
             {isDirty && (
               <span className="inline-flex items-center gap-1.5 text-2xs text-muted-foreground">
                 <span className="size-1.5 rounded-full bg-signal" aria-hidden="true" />
@@ -296,10 +304,10 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
               size="sm"
               onClick={() => handleSave('queue')}
               disabled={saveMutation.isPending || !canQueue}
-              title={queueBlockedReason ?? 'Save, then add this note to your ten-slot queue.'}
+              title={queueBlockedReason ?? 'Save, then let this note wait its turn.'}
             >
-              <Send className="size-4" aria-hidden="true" />
-              Save &amp; queue
+              <Hourglass className="size-4" aria-hidden="true" />
+              Add to the waiting room
             </Button>
           </div>
         </div>
@@ -308,10 +316,35 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
         )}
       </div>
 
+      {note?.hiddenAt && (
+        <div
+          role="status"
+          className="mt-5 rounded-xl border border-border bg-muted/50 px-4 py-3 text-sm"
+        >
+          <p className="font-medium">A moderator took this note out of view.</p>
+          <p className="mt-1 text-muted-foreground">
+            {note.hiddenReason?.trim() ? note.hiddenReason : 'No reason was left.'}
+          </p>
+        </div>
+      )}
+
+      {failure && (
+        <div
+          role="status"
+          className="mt-5 flex items-start gap-3 rounded-xl border border-signal/40 bg-signal-soft/50 px-4 py-3 text-sm"
+        >
+          <AlertCircle className="mt-0.5 size-4 shrink-0 text-signal" aria-hidden="true" />
+          <p>
+            <span className="font-medium">This note did not send.</span> {failure.reason}{' '}
+            <span className="text-muted-foreground">{failure.hint}</span>
+          </p>
+        </div>
+      )}
+
       {formError && (
         <div
           role="alert"
-          className="mt-5 rounded-sm border border-destructive/35 bg-destructive/5 px-4 py-3 text-sm"
+          className="mt-5 rounded-xl border border-destructive/35 bg-destructive/5 px-4 py-3 text-sm"
         >
           {formError}
         </div>
@@ -321,7 +354,7 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
         <div
           role="status"
           className={cn(
-            'mt-5 rounded-sm border px-4 py-3',
+            'mt-5 rounded-xl border px-4 py-3',
             latestReview.decision === 'DECLINED'
               ? 'border-signal/40 bg-signal-soft/50'
               : 'border-brand/30 bg-brand-soft/40',
@@ -329,12 +362,12 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
         >
           <p className="text-2xs font-medium uppercase tracking-[0.14em] text-muted-foreground">
             {latestReview.decision === 'DECLINED'
-              ? 'Declined by an editor'
-              : 'Approved by an editor'}{' '}
-            · {formatDateTime(latestReview.createdAt)}
+              ? 'Sent back by an editor'
+              : 'Approved by an editor'}
+            , {formatDateTime(latestReview.createdAt)}
           </p>
           <p className="mt-1.5 text-sm leading-relaxed">
-            {latestReview.message || 'No message was left.'}
+            {latestReview.message || 'No message was left with it.'}
           </p>
         </div>
       )}
@@ -374,7 +407,7 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
           <div className="mt-6 flex flex-wrap items-center gap-3 border-y border-border py-3">
             <div className="flex items-center gap-2">
               <label htmlFor="note-category" className="text-xs font-medium text-muted-foreground">
-                Category
+                Kind
               </label>
               <Select
                 value={category}
@@ -385,15 +418,15 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="DAILY">Daily note</SelectItem>
-                  <SelectItem value="LONG_TERM">Long-term</SelectItem>
+                  <SelectItem value="DAILY">{categoryLongLabel('DAILY')}</SelectItem>
+                  <SelectItem value="LONG_TERM">{categoryLongLabel('LONG_TERM')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
             <div className="ml-auto flex flex-wrap items-center gap-4 text-2xs text-muted-foreground">
-              <span className="tabular">{words} words</span>
-              <span className="tabular">≈ {readingMinutes(words)} min read</span>
+              <span className="tabular">{words === 1 ? '1 word' : `${words} words`}</span>
+              <span className="tabular">about {readingMinutes(words)} min read</span>
               {note?.updatedAt && (
                 <span className="hidden sm:inline">Saved {formatDateTime(note.updatedAt)}</span>
               )}
@@ -422,12 +455,21 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
               Formatting stays clean, and links open in a new tab.
             </p>
             <p>
-              Queueing needs a free slot. You can see all ten on the{' '}
+              Ready notes wait their turn in the{' '}
               <Link href="/dashboard/queue" className="text-brand underline underline-offset-4">
-                queue page
+                waiting room
               </Link>
-              .
+              , then go out one by one.
             </p>
+          </div>
+
+          <div className="mt-8">
+            <NoteImages
+              noteId={noteId}
+              status={status}
+              onSaveFirst={() => handleSave('draft')}
+              saving={saveMutation.isPending}
+            />
           </div>
         </div>
 
@@ -445,10 +487,10 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
       <ConfirmDialog
         open={leaveOpen}
         onOpenChange={setLeaveOpen}
-        title="Discard unsaved changes?"
-        description="Your edits since the last save will be lost. The saved version stays on the desk."
-        confirmLabel="Discard and leave"
-        cancelLabel="Keep editing"
+        title="Leave without saving?"
+        description="The words you wrote since your last save will be let go. The saved version stays on your desk."
+        confirmLabel="Leave anyway"
+        cancelLabel="Keep writing"
         destructive
         onConfirm={() => {
           setLeaveOpen(false);

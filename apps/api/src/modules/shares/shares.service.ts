@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { ShareNoteInput } from '@emni/shared';
 import { DatabaseService } from '../../database/database.module';
 import { notes, shares } from '../../database/schema';
@@ -36,10 +36,10 @@ export class SharesService {
 
     const shareCount = await this.countShares(noteId);
     const webOrigin =
-      (this.config.get<string>('WEB_ORIGIN') ?? 'http://localhost:3000')
+      (this.config.get<string>('WEB_ORIGIN') ?? 'http://localhost:3100')
         .split(',')[0]
         ?.trim()
-        .replace(/\/+$/, '') || 'http://localhost:3000';
+        .replace(/\/+$/, '') || 'http://localhost:3100';
 
     await this.audit.record({
       actor: viewer ?? null,
@@ -73,7 +73,7 @@ export class SharesService {
     const [note] = await this.database.db
       .select({ id: notes.id })
       .from(notes)
-      .where(and(eq(notes.id, noteId), eq(notes.status, 'PUBLISHED')))
+      .where(and(eq(notes.id, noteId), eq(notes.status, 'PUBLISHED'), isNull(notes.hiddenAt)))
       .limit(1);
     if (!note) throw new AppError('NOT_FOUND');
   }

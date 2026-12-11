@@ -13,6 +13,8 @@ export interface JwtUser {
   role: UserRole;
   typ: 'access';
   iat: number;
+  /** Issue time in milliseconds, compared with users.password_changed_at. */
+  iatMs?: number;
   exp: number;
 }
 

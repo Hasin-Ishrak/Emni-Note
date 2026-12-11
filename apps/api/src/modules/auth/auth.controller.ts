@@ -4,22 +4,28 @@ import { ConfigService } from '@nestjs/config';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import {
+  ACCESS_COOKIE,
   REFRESH_COOKIE,
+  changePasswordSchema,
   loginSchema,
   registerSchema,
   updateProfileSchema,
+  type ChangePasswordInput,
   type LoginInput,
+  type PasswordChangedDto,
   type PublicUserDto,
   type RegisterInput,
   type UpdateProfileInput,
 } from '@emni/shared';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { Notice } from '../../common/decorators/notice.decorator';
 import { Public } from '../../common/decorators/public.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { TokenService } from '../../common/security/token.service';
 import type { AuthenticatedUser } from '../../common/auth.types';
 import { AuthService, type RequestMeta } from './auth.service';
 import {
+  accessCookieOptions,
   clearSessionCookies,
   setCsrfCookie,
   setSessionCookies,
@@ -97,11 +103,36 @@ export class AuthController {
   }
 
   @Patch('me')
+  @Notice('PROFILE_UPDATED')
   updateMe(
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodValidationPipe(updateProfileSchema)) body: UpdateProfileInput,
   ): Promise<PublicUserDto> {
     return this.auth.updateProfile(user, body);
+  }
+
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Patch('password')
+  @Notice('PASSWORD_CHANGED')
+  async changePassword(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(changePasswordSchema)) body: ChangePasswordInput,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<PasswordChangedDto> {
+    const { accessToken, refreshToken, ...result } = await this.auth.changePassword(
+      user,
+      body,
+      request.cookies?.[REFRESH_COOKIE],
+      requestMeta(request),
+    );
+    // Older tokens are refused from now on; this session gets fresh ones.
+    if (refreshToken) {
+      setSessionCookies(response, { accessToken, refreshToken }, this.cookieConfig());
+    } else {
+      response.cookie(ACCESS_COOKIE, accessToken, accessCookieOptions(this.cookieConfig()));
+    }
+    return result;
   }
 
   @Public()

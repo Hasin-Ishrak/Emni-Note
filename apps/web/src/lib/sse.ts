@@ -1,12 +1,47 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import type { NoteProgressEvent, QueueSnapshotDto } from '@emni/shared';
+import { useQueryClient, type QueryKey } from '@tanstack/react-query';
+import type {
+  NoteProgressEvent,
+  NoteVisibilityEvent,
+  QueueBatchDto,
+  QueueBatchEvent,
+  QueueSnapshotDto,
+  ReviewEvent,
+} from '@emni/shared';
 import { API_BASE } from './api';
-import { queryKeys } from './query-keys';
+import { queueKeys } from './query-keys';
 
 export type SseConnection = 'connecting' | 'open' | 'reconnecting' | 'closed';
+
+export const AUTHOR_EVENT_NAMES = [
+  'snapshot',
+  'queue.updated',
+  'queue.batch',
+  'note.publishing',
+  'note.published',
+  'note.retrying',
+  'note.failed',
+  'note.reviewed',
+  'note.hidden',
+  'note.unhidden',
+  'heartbeat',
+] as const;
+
+export type AuthorEventName = (typeof AUTHOR_EVENT_NAMES)[number];
+
+/** Typed view of one event, handed to `onEvent`. */
+export type AuthorEventPayload =
+  | { name: 'snapshot' | 'queue.updated'; data: QueueSnapshotDto }
+  | { name: 'queue.batch'; data: QueueBatchEvent }
+  | {
+      name: 'note.publishing' | 'note.published' | 'note.retrying' | 'note.failed';
+      data: NoteProgressEvent;
+    }
+  | { name: 'note.reviewed'; data: ReviewEvent }
+  | { name: 'note.hidden' | 'note.unhidden'; data: NoteVisibilityEvent }
+  | { name: 'heartbeat'; data: unknown };
 
 export interface AuthorEvent {
   name: string;
@@ -21,21 +56,15 @@ export interface AuthorEventsResult {
   progress: Record<string, NoteProgressEvent>;
 }
 
-const EVENT_NAMES = [
-  'snapshot',
-  'queue.updated',
-  'note.publishing',
-  'note.published',
-  'note.failed',
-  'note.reviewed',
-  'heartbeat',
-] as const;
+export interface AuthorEventsOptions {
+  /** Called once for every event, after the query cache has been updated. */
+  onEvent?: (event: AuthorEventPayload) => void;
+}
 
-function parseEvent<T>(event: MessageEvent<string>): T | null {
+function parseEvent(event: MessageEvent<string>): unknown {
   if (!event.data) return null;
   try {
-    const parsed: unknown = JSON.parse(event.data);
-    return parsed as T;
+    return JSON.parse(event.data) as unknown;
   } catch {
     return null;
   }
@@ -43,8 +72,14 @@ function parseEvent<T>(event: MessageEvent<string>): T | null {
 
 function isQueueSnapshot(value: unknown): value is QueueSnapshotDto {
   if (typeof value !== 'object' || value === null) return false;
-  const record = value as { slots?: unknown; used?: unknown; capacity?: unknown };
-  return Array.isArray(record.slots) && typeof record.used === 'number' && typeof record.capacity === 'number';
+  const record = value as { slots?: unknown; used?: unknown };
+  return Array.isArray(record.slots) && typeof record.used === 'number';
+}
+
+function isQueueBatch(value: unknown): value is QueueBatchEvent {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as { batchId?: unknown; items?: unknown };
+  return typeof record.batchId === 'string' && Array.isArray(record.items);
 }
 
 function isNoteProgress(value: unknown): value is NoteProgressEvent {
@@ -57,23 +92,43 @@ function isNoteProgress(value: unknown): value is NoteProgressEvent {
   );
 }
 
+function hasNoteId(value: unknown): value is { noteId: string } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { noteId?: unknown }).noteId === 'string'
+  );
+}
+
 /**
- * Subscribes to the author's (or admin's) SSE stream. EventSource cannot send
- * custom headers, so the session and CSRF cookies travel via withCredentials.
- * Reconnects with capped exponential backoff; EventSource's own retry is
- * bypassed so we can surface connection state honestly.
+ * Subscribes to the writer's SSE stream. EventSource cannot send custom headers,
+ * so the session cookies travel via withCredentials. Reconnects with capped
+ * exponential backoff; EventSource's own retry is bypassed so we can surface
+ * connection state honestly.
+ *
+ * Open it once per tab: the SendDeskProvider owns the connection and shares it
+ * through `useSendDeskEvents`.
  */
-export function useAuthorEvents(enabled = true): AuthorEventsResult {
+export function useAuthorEvents(
+  enabled = true,
+  options: AuthorEventsOptions = {},
+): AuthorEventsResult {
   const queryClient = useQueryClient();
   const [connection, setConnection] = useState<SseConnection>('connecting');
   const [lastEvent, setLastEvent] = useState<AuthorEvent | null>(null);
   const [snapshot, setSnapshot] = useState<QueueSnapshotDto | null>(null);
   const [progress, setProgress] = useState<Record<string, NoteProgressEvent>>({});
 
+  const onEventRef = useRef(options.onEvent);
+  useEffect(() => {
+    onEventRef.current = options.onEvent;
+  }, [options.onEvent]);
+
   const retryRef = useRef(3000);
   const timerRef = useRef<number | null>(null);
   const sourceRef = useRef<EventSource | null>(null);
   const mountedRef = useRef(true);
+  const queueRefreshTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -91,21 +146,99 @@ export function useAuthorEvents(enabled = true): AuthorEventsResult {
       setLastEvent({ name, data, receivedAt: new Date().toISOString() });
     };
 
-    const handleSnapshot = (name: string, data: unknown) => {
-      record(name, data);
-      if (!isQueueSnapshot(data)) return;
-      setSnapshot(data);
-      queryClient.setQueryData<QueueSnapshotDto>(queryKeys.queue, data);
+    const emit = (event: AuthorEventPayload) => {
+      try {
+        onEventRef.current?.(event);
+      } catch {
+        // A listener must never break the stream.
+      }
     };
 
-    const handleProgress = (name: string, data: unknown) => {
+    const invalidate = (queryKey: QueryKey) => {
+      queryClient
+        .invalidateQueries({ queryKey }, { cancelRefetch: false })
+        .catch(() => undefined);
+    };
+
+    // One burst of SSE events publishes several keys at once. Collect them in a
+    // set and flush once after a short pause so the page only refetches a single
+    // time and an in-flight request is never aborted mid-flight.
+    const pendingKeys = new Map<string, QueryKey>();
+
+    const refreshQueueLists = (...keys: QueryKey[]) => {
+      const targets = keys.length > 0 ? keys : [queueKeys.page, queueKeys.snapshot];
+      for (const key of targets) {
+        pendingKeys.set(JSON.stringify(key), key);
+      }
+      if (queueRefreshTimerRef.current !== null) {
+        window.clearTimeout(queueRefreshTimerRef.current);
+      }
+      queueRefreshTimerRef.current = window.setTimeout(() => {
+        queueRefreshTimerRef.current = null;
+        const queued = [...pendingKeys.values()];
+        pendingKeys.clear();
+        for (const key of queued) invalidate(key);
+      }, 150);
+    };
+
+    const handle = (name: AuthorEventName, data: unknown) => {
       record(name, data);
-      if (!isNoteProgress(data)) return;
-      setProgress((current) => ({ ...current, [data.noteId]: data }));
-      void queryClient.invalidateQueries({ queryKey: queryKeys.queue });
-      if (name === 'note.published' || name === 'note.failed') {
-        void queryClient.invalidateQueries({ queryKey: ['notes'] });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.auditActions });
+
+      switch (name) {
+        case 'snapshot':
+        case 'queue.updated': {
+          if (!isQueueSnapshot(data)) return;
+          setSnapshot(data);
+          queryClient.setQueryData<QueueSnapshotDto>(queueKeys.snapshot, data);
+          if (data.batch !== undefined) {
+            queryClient.setQueryData<QueueBatchDto | null>(queueKeys.batch, data.batch);
+          }
+          // The snapshot was just written above; only the page list needs a refetch.
+          refreshQueueLists(queueKeys.page);
+          emit({ name, data });
+          return;
+        }
+        case 'queue.batch': {
+          if (!isQueueBatch(data)) return;
+          queryClient.setQueryData<QueueBatchDto | null>(queueKeys.batch, data);
+          refreshQueueLists(queueKeys.page, queueKeys.snapshot);
+          emit({ name, data });
+          return;
+        }
+        case 'note.publishing':
+        case 'note.published':
+        case 'note.retrying':
+        case 'note.failed': {
+          if (!isNoteProgress(data)) return;
+          setProgress((current) => ({ ...current, [data.noteId]: data }));
+          if (name !== 'note.publishing') {
+            refreshQueueLists(queueKeys.page, queueKeys.snapshot, queueKeys.batch, ['notes']);
+          }
+          emit({ name, data });
+          return;
+        }
+        case 'note.reviewed': {
+          if (!hasNoteId(data)) return;
+          refreshQueueLists(
+            queueKeys.page,
+            queueKeys.snapshot,
+            queueKeys.batch,
+            ['notes'],
+            ['reviews'],
+          );
+          emit({ name, data: data as ReviewEvent });
+          return;
+        }
+        case 'note.hidden':
+        case 'note.unhidden': {
+          if (!hasNoteId(data)) return;
+          refreshQueueLists(['notes']);
+          emit({ name, data: data as NoteVisibilityEvent });
+          return;
+        }
+        default:
+          setConnection('open');
+          emit({ name: 'heartbeat', data });
       }
     };
 
@@ -129,27 +262,10 @@ export function useAuthorEvents(enabled = true): AuthorEventsResult {
         timerRef.current = window.setTimeout(connect, delay);
       };
 
-      for (const name of EVENT_NAMES) {
+      for (const name of AUTHOR_EVENT_NAMES) {
         source.addEventListener(name, (raw) => {
-          if (!(raw instanceof MessageEvent)) return;
-          const event = raw as MessageEvent<string>;
-          if (name === 'snapshot' || name === 'queue.updated') {
-            handleSnapshot(name, parseEvent<unknown>(event));
-            return;
-          }
-          if (name === 'note.publishing' || name === 'note.published' || name === 'note.failed') {
-            handleProgress(name, parseEvent<unknown>(event));
-            return;
-          }
-          if (name === 'note.reviewed') {
-            record(name, parseEvent<unknown>(event));
-            void queryClient.invalidateQueries({ queryKey: ['reviews'] });
-            void queryClient.invalidateQueries({ queryKey: ['notes'] });
-            void queryClient.invalidateQueries({ queryKey: ['audit'] });
-            return;
-          }
-          record(name, parseEvent<unknown>(event));
-          setConnection('open');
+          if (disposed || !(raw instanceof MessageEvent)) return;
+          handle(name, parseEvent(raw as MessageEvent<string>));
         });
       }
     };
@@ -164,6 +280,10 @@ export function useAuthorEvents(enabled = true): AuthorEventsResult {
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
         timerRef.current = null;
+      }
+      if (queueRefreshTimerRef.current !== null) {
+        window.clearTimeout(queueRefreshTimerRef.current);
+        queueRefreshTimerRef.current = null;
       }
     };
   }, [enabled, queryClient]);

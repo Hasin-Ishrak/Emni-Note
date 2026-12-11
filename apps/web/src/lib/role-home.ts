@@ -1,8 +1,9 @@
 import type { UserRole } from '@emni/shared';
 
+/** Where each role lands after signing in. */
 export function homeForRole(role: UserRole): string {
-  if (role === 'AUTHOR') return '/dashboard';
-  if (role === 'ADMIN') return '/admin/review';
+  if (role === 'AUTHOR' || role === 'MODERATOR') return '/dashboard';
+  if (role === 'ADMIN') return '/moderation/review';
   return '/';
 }
 

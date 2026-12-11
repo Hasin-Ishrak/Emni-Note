@@ -3,10 +3,18 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { ChevronDown, LayoutDashboard, LogOut, ShieldCheck, SunMoon, UserRound } from 'lucide-react';
+import {
+  ChevronDown,
+  LayoutDashboard,
+  LogOut,
+  ShieldCheck,
+  SunMoon,
+  UserRound,
+} from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useAuth } from '@/lib/auth-context';
 import { errorMessage } from '@/lib/api';
+import { canWriteRole, roleLabel } from '@/lib/labels';
 import { initials } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import {
@@ -18,12 +26,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 
-const ROLE_LABELS: Record<string, string> = {
-  AUTHOR: 'Author',
-  VIEWER: 'Reader',
-  ADMIN: 'Administrator',
-};
-
 export function UserMenu({ full = false }: { full?: boolean }) {
   const { user, logout } = useAuth();
   const { setTheme, resolvedTheme } = useTheme();
@@ -34,7 +36,7 @@ export function UserMenu({ full = false }: { full?: boolean }) {
   const handleSignOut = async () => {
     try {
       await logout();
-      toast.success('Signed out.');
+      toast.success('Signed out. Come back soon.');
       router.push('/');
       router.refresh();
     } catch (error) {
@@ -48,7 +50,7 @@ export function UserMenu({ full = false }: { full?: boolean }) {
         {full ? (
           <button
             type="button"
-            className="flex min-h-11 w-full items-center gap-3 rounded-sm px-2 py-1.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={`Account menu for ${user.name}`}
           >
             <span className="flex size-9 shrink-0 items-center justify-center rounded-full border border-border bg-brand-soft text-xs font-semibold text-brand">
@@ -57,7 +59,7 @@ export function UserMenu({ full = false }: { full?: boolean }) {
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium">{user.name}</span>
               <span className="block truncate text-2xs text-muted-foreground">
-                {ROLE_LABELS[user.role] ?? user.role}
+                {roleLabel(user.role)}
               </span>
             </span>
             <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -73,13 +75,15 @@ export function UserMenu({ full = false }: { full?: boolean }) {
           </Button>
         )}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
+      <DropdownMenuContent align="end" className="w-60 max-w-[calc(100vw-2rem)]">
         <DropdownMenuLabel>
           <span className="block truncate text-sm font-medium text-foreground">{user.name}</span>
-          <span className="block truncate font-normal text-muted-foreground">{user.email}</span>
+          <span className="block truncate font-normal text-muted-foreground" title={user.email}>
+            {user.email}
+          </span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        {user.role !== 'VIEWER' && (
+        {canWriteRole(user.role) && (
           <DropdownMenuItem asChild>
             <Link href="/dashboard">
               <LayoutDashboard className="size-4 text-muted-foreground" aria-hidden="true" />
@@ -93,11 +97,11 @@ export function UserMenu({ full = false }: { full?: boolean }) {
             Profile
           </Link>
         </DropdownMenuItem>
-        {user.role === 'ADMIN' && (
+        {(user.role === 'ADMIN' || user.role === 'MODERATOR') && (
           <DropdownMenuItem asChild>
-            <Link href="/admin/review">
+            <Link href="/moderation/review">
               <ShieldCheck className="size-4 text-muted-foreground" aria-hidden="true" />
-              Administration
+              Moderation desk
             </Link>
           </DropdownMenuItem>
         )}

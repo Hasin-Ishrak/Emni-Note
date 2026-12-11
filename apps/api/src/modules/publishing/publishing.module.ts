@@ -6,6 +6,8 @@ import { RedisModule } from '../../common/redis/redis.module';
 import { AuditModule } from '../audit/audit.module';
 import { CacheModule } from '../cache/cache.module';
 import { EventsModule } from '../events/events.module';
+import { AttachmentsModule } from '../attachments/attachments.module';
+import { QueueModule } from '../queue/queue.module';
 import { PublishProcessor } from './publish.processor';
 import { PublishService } from './publish.service';
 
@@ -16,6 +18,8 @@ import { PublishService } from './publish.service';
     AuditModule,
     CacheModule,
     EventsModule,
+    AttachmentsModule,
+    QueueModule,
     BullModule.registerQueue({ name: QUEUE_NAME }),
   ],
   providers: [PublishService, PublishProcessor],

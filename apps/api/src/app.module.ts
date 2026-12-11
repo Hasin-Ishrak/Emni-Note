@@ -27,6 +27,12 @@ import { EventsModule } from './modules/events/events.module';
 import { QueueModule } from './modules/queue/queue.module';
 import { PublishingModule } from './modules/publishing/publishing.module';
 import { SchedulerModule } from './modules/scheduler/scheduler.module';
+import { TrustModule } from './modules/trust/trust.module';
+import { ModerationModule } from './modules/moderation/moderation.module';
+import { MediaModule } from './modules/media/media.module';
+import { AttachmentsModule } from './modules/attachments/attachments.module';
+import { AnnounceModule } from './modules/announce/announce.module';
+import { validateEnv } from './common/config/env.validation';
 
 function redisConnection(url: string): {
   host: string;
@@ -49,6 +55,7 @@ function redisConnection(url: string): {
       isGlobal: true,
       cache: true,
       envFilePath: ['.env', '../../.env'],
+      validate: validateEnv,
     }),
     LoggerModule,
     ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 240 }]),
@@ -77,6 +84,11 @@ function redisConnection(url: string): {
     QueueModule,
     PublishingModule,
     SchedulerModule,
+    TrustModule,
+    ModerationModule,
+    MediaModule,
+    AttachmentsModule,
+    AnnounceModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

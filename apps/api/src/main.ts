@@ -37,7 +37,7 @@ async function bootstrap(): Promise<void> {
   );
   app.use(cookieParser());
 
-  const webOrigins = (config.get<string>('WEB_ORIGIN') ?? 'http://localhost:3000')
+  const webOrigins = (config.get<string>('WEB_ORIGIN') ?? 'http://localhost:3100')
     .split(',')
     .map((value) => value.trim())
     .filter(Boolean);
@@ -61,7 +61,7 @@ async function bootstrap(): Promise<void> {
       redis: maskUrl(config.get<string>('REDIS_URL')),
       queue: QUEUE_NAME,
       scheduler: config.get('SCHEDULER_ENABLED') !== 'false',
-      autoApprove: config.get('AUTO_APPROVE') === 'true',
+      trustThreshold: config.get('TRUST_THRESHOLD') ?? '3',
     },
     `API listening on http://localhost:${port}/api/v1`,
   );
@@ -70,5 +70,10 @@ async function bootstrap(): Promise<void> {
 bootstrap().catch((error: unknown) => {
   const logger = createLogger({ level: 'error', pretty: true });
   logger.fatal({ err: error instanceof Error ? error.stack : error }, 'API failed to start');
-  process.exitCode = 1;
+  // Setting exitCode alone is not enough: BullMQ workers keep the event loop alive,
+  // so a port-bind (EADDRINUSE) or migration-guard failure used to leave this process
+  // running as a zombie consumer with stale code. Flush the fatal line, then exit hard.
+  logger.flush(() => process.exit(1));
+  // Some transports never call back (or there is no transport at all); never hang here.
+  setTimeout(() => process.exit(1), 1_000).unref();
 });

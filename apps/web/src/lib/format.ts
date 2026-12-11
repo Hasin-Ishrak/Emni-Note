@@ -1,4 +1,4 @@
-const LOCALE = undefined;
+const LOCALE = 'en-GB';
 
 const dateFormatter = new Intl.DateTimeFormat(LOCALE, {
   day: 'numeric',

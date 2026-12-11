@@ -16,3 +16,11 @@ export const queryKeys = {
   auditActions: ['audit', 'actions'] as const,
   health: ['health', 'ready'] as const,
 };
+
+/** Query keys the queue stream and its mutations keep fresh. */
+export const queueKeys = {
+  all: ['queue'] as const,
+  page: ['queue', 'page'] as const,
+  snapshot: ['queue', 'snapshot'] as const,
+  batch: ['queue', 'batch'] as const,
+};

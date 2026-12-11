@@ -4,21 +4,26 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { SSE_EVENTS, redisKeys, type QueueSnapshotDto } from '@emni/shared';
+import { SSE_EVENTS, canModerate, redisKeys, type NotesAnnouncedEvent, type QueueSnapshotDto } from '@emni/shared';
 import type { MessageEvent } from '@nestjs/common';
 import type { Logger } from 'pino';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { Observable } from 'rxjs';
 import { AuthorEvent, EventBusPort } from '../../common/ports';
 import { LOGGER } from '../../common/logger';
 import { RedisService } from '../../common/redis/redis.module';
 import { DatabaseService } from '../../database/database.module';
 import type { AuthenticatedUser } from '../../common/auth.types';
-import { loadQueueSnapshot, resolveQueueCapacity } from '../queue/queue-snapshot';
+import { loadQueueSnapshot } from '../queue/queue-snapshot';
+import { notes, users } from '../../database/schema';
+import { streamSessionEnded } from '../auth/session.rules';
+import { announcedNoteIds, filterVisibleAnnouncements, type LoggedAnnouncement } from './public-log';
 
 const EVENTS_LOG_TTL_SECONDS = 3_600;
 const EVENTS_LOG_MAX_LENGTH = 99;
 const HEARTBEAT_MS = 15_000;
+const PUBLIC_LOG_MAX_LENGTH = 49;
+const PUBLIC_LOG_TTL_SECONDS = 7 * 86_400;
 
 export interface SerializedEvent {
   id: string;
@@ -35,7 +40,6 @@ type ChannelListener = (raw: string) => void;
  */
 @Injectable()
 export class EventsService implements EventBusPort, OnModuleInit, OnModuleDestroy {
-  private readonly capacity: number;
   private readonly listeners = new Map<string, Set<ChannelListener>>();
   private lastEventTimestamp = 0;
   private eventCounter = 0;
@@ -43,11 +47,8 @@ export class EventsService implements EventBusPort, OnModuleInit, OnModuleDestro
   constructor(
     private readonly database: DatabaseService,
     private readonly redis: RedisService,
-    config: ConfigService,
     @Inject(LOGGER) private readonly logger: Logger,
-  ) {
-    this.capacity = resolveQueueCapacity(config);
-  }
+  ) {}
 
   onModuleInit(): void {
     this.redis.subscriber.on('message', this.onRedisMessage);
@@ -101,15 +102,91 @@ export class EventsService implements EventBusPort, OnModuleInit, OnModuleDestro
     }
   }
 
+  /**
+   * Broadcasts on the global public channel (`GET /events/public`) and keeps the last
+   * announcements in a capped list for the notification bell.
+   */
+  async publishToPublic(input: AuthorEvent): Promise<void> {
+    const raw = JSON.stringify(this.envelope(input));
+    try {
+      await this.redis.client
+        .multi()
+        .lpush(redisKeys.publicLog, raw)
+        .ltrim(redisKeys.publicLog, 0, PUBLIC_LOG_MAX_LENGTH)
+        .expire(redisKeys.publicLog, PUBLIC_LOG_TTL_SECONDS)
+        .publish(redisKeys.publicChannel, raw)
+        .exec();
+    } catch (error) {
+      this.logger.error(
+        { event: 'redis.command.failed', op: 'events.publish_public', err: this.describe(error) },
+        'Failed to publish public event',
+      );
+    }
+  }
+
+  /**
+   * Recent public announcements, newest first. The log is written once and never
+   * edited, so notes hidden or taken down since are filtered out here against the
+   * database: only PUBLISHED notes with no hidden_at are listed.
+   */
+  async recentPublic(limit = 20): Promise<Array<NotesAnnouncedEvent & { id: string }>> {
+    let events: LoggedAnnouncement[];
+    try {
+      const raw = await this.redis.client.lrange(redisKeys.publicLog, 0, Math.max(0, limit - 1));
+      events = raw
+        .map((entry) => this.parse(entry))
+        .filter((event): event is SerializedEvent => event !== null)
+        .map((event) => ({ ...(event.payload as unknown as NotesAnnouncedEvent), id: event.id }));
+    } catch (error) {
+      this.logger.error(
+        { event: 'redis.command.failed', op: 'events.public_recent', err: this.describe(error) },
+        'Failed to read public announcements',
+      );
+      return [];
+    }
+    const ids = announcedNoteIds(events);
+    if (ids.length === 0) return [];
+    const visible = await this.database.db
+      .select({ id: notes.id })
+      .from(notes)
+      .where(and(inArray(notes.id, ids), eq(notes.status, 'PUBLISHED'), isNull(notes.hiddenAt)));
+    return filterVisibleAnnouncements(events, new Set(visible.map((row) => row.id)));
+  }
+
+  /** Global stream for every signed in role: `ready`, then `notes.announced` events. */
+  streamPublic(user?: AuthenticatedUser): Observable<MessageEvent> {
+    return new Observable<MessageEvent>((subscriber) => {
+      let closed = false;
+      const openedAtMs = Date.now();
+      const onMessage: ChannelListener = (raw) => {
+        const event = this.parse(raw);
+        if (!event || closed) return;
+        subscriber.next({ id: event.id, type: event.event, data: event.payload });
+      };
+      this.subscribe(redisKeys.publicChannel, onMessage);
+      subscriber.next({ type: SSE_EVENTS.ready, retry: 3000, data: { at: new Date().toISOString() } });
+      const heartbeat = setInterval(() => {
+        if (closed) return;
+        void this.heartbeatOrClose(user?.id, openedAtMs, () => closed, subscriber);
+      }, HEARTBEAT_MS);
+      return () => {
+        closed = true;
+        clearInterval(heartbeat);
+        this.unsubscribe(redisKeys.publicChannel, onMessage);
+      };
+    });
+  }
+
   stream(user: AuthenticatedUser, lastEventId?: string): Observable<MessageEvent> {
     return new Observable<MessageEvent>((subscriber) => {
       let closed = false;
       let ready = false;
       const buffered: SerializedEvent[] = [];
       const seen = new Set<string>();
+      const openedAtMs = Date.now();
 
       const channels =
-        user.role === 'ADMIN'
+        canModerate(user.role)
           ? [redisKeys.authorChannel(user.id), redisKeys.adminChannel]
           : [redisKeys.authorChannel(user.id)];
 
@@ -130,19 +207,19 @@ export class EventsService implements EventBusPort, OnModuleInit, OnModuleDestro
 
       const heartbeat = setInterval(() => {
         if (closed) return;
-        subscriber.next({ type: 'heartbeat', data: { at: new Date().toISOString() } });
+        void this.heartbeatOrClose(user.id, openedAtMs, () => closed, subscriber);
       }, HEARTBEAT_MS);
 
       void (async () => {
         let snapshot: QueueSnapshotDto;
         try {
-          snapshot = await loadQueueSnapshot(this.database, user.id, this.capacity);
+          snapshot = await loadQueueSnapshot(this.database.db, user.id);
         } catch (error) {
           this.logger.error(
             { event: 'db.query.failed', op: 'events.snapshot', userId: user.id, err: this.describe(error) },
             'Queue snapshot query failed for SSE stream',
           );
-          snapshot = { slots: [], used: 0, capacity: this.capacity };
+          snapshot = { slots: [], used: 0, waiting: 0, sending: 0, capacity: 0, batch: null };
         }
         if (closed) return;
 
@@ -174,6 +251,42 @@ export class EventsService implements EventBusPort, OnModuleInit, OnModuleDestro
         for (const channel of channels) this.unsubscribe(channel, onMessage);
       };
     });
+  }
+
+  /**
+   * Sends a heartbeat, unless the session behind the stream ended (password changed
+   * after the stream opened, or the account is gone): then the stream is closed. The
+   * browser reconnects and the auth guard refuses its old access token.
+   */
+  private async heartbeatOrClose(
+    userId: string | undefined,
+    openedAtMs: number,
+    isClosed: () => boolean,
+    subscriber: { next: (event: MessageEvent) => void; complete: () => void },
+  ): Promise<void> {
+    if (userId) {
+      try {
+        const [row] = await this.database.db
+          .select({ passwordChangedAt: users.passwordChangedAt })
+          .from(users)
+          .where(eq(users.id, userId))
+          .limit(1);
+        if (isClosed()) return;
+        if (streamSessionEnded(row, openedAtMs)) {
+          this.logger.info({ event: 'sse.session_ended', userId }, 'Closing stream; the session ended');
+          subscriber.complete();
+          return;
+        }
+      } catch (error) {
+        // A database blip must not drop live streams; check again next beat.
+        this.logger.warn(
+          { event: 'db.query.failed', op: 'events.session_check', userId, err: this.describe(error) },
+          'Could not check the stream session',
+        );
+      }
+    }
+    if (isClosed()) return;
+    subscriber.next({ type: 'heartbeat', data: { at: new Date().toISOString() } });
   }
 
   private subscribe(channel: string, listener: ChannelListener): void {

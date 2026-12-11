@@ -13,3 +13,9 @@ test-results/
 blob-report/
 .DS_Store
 *.log
+
+# local AI tooling
+.agents/
+.claude/
+skills-lock.json
+apps/web/AGENTS.md

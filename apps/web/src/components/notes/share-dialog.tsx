@@ -2,15 +2,7 @@
 
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import {
-  Check,
-  Copy,
-  Link2,
-  Linkedin,
-  MessageCircle,
-  Share2,
-  Twitter,
-} from 'lucide-react';
+import { Check, Copy, Link2, Linkedin, MessageCircle, Share2, Twitter } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ShareChannel } from '@emni/shared';
 import { errorMessage, recordShare } from '@/lib/api';
@@ -64,14 +56,16 @@ export function ShareDialog({ noteId, title, initialCount }: ShareDialogProps) {
       window.setTimeout(() => setCopied(false), 2000);
       setOpen(false);
     } catch {
-      toast.error('Copy failed. Select the link and copy it manually.');
+      toast.error(
+        'The link could not be copied. Select it in the address bar and copy it by hand.',
+      );
     }
   };
 
   const handleNative = async () => {
     const url = getUrl();
     if (typeof navigator.share !== 'function') {
-      toast.error('Native sharing is not available in this browser. Try copying the link.');
+      toast.error('This browser cannot share directly. Copy the link instead.');
       return;
     }
     try {
@@ -86,7 +80,12 @@ export function ShareDialog({ noteId, title, initialCount }: ShareDialogProps) {
   const encodedUrl = encodeURIComponent(getUrl());
   const encodedText = encodeURIComponent(title);
 
-  const options: { channel: ShareChannel; label: string; icon: typeof Link2; onClick: () => void }[] = [
+  const options: {
+    channel: ShareChannel;
+    label: string;
+    icon: typeof Link2;
+    onClick: () => void;
+  }[] = [
     {
       channel: 'LINK',
       label: 'Copy link',
@@ -147,9 +146,7 @@ export function ShareDialog({ noteId, title, initialCount }: ShareDialogProps) {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Pass it on</DialogTitle>
-            <DialogDescription>
-              Send “{title}” to someone who would read it well.
-            </DialogDescription>
+            <DialogDescription>Send “{title}” to someone who would read it well.</DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-1.5">
@@ -161,9 +158,9 @@ export function ShareDialog({ noteId, title, initialCount }: ShareDialogProps) {
                   type="button"
                   onClick={option.onClick}
                   disabled={shareMutation.isPending}
-                  className="flex min-h-12 w-full items-center gap-3 rounded-sm border border-transparent px-3 text-left text-sm transition-colors hover:border-border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                  className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-transparent px-3 text-left text-sm transition-colors hover:border-border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
                 >
-                  <span className="flex size-9 items-center justify-center rounded-sm border border-border bg-card text-brand">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-brand">
                     {option.channel === 'LINK' && copied ? (
                       <Check className="size-4" aria-hidden="true" />
                     ) : (
@@ -177,7 +174,7 @@ export function ShareDialog({ noteId, title, initialCount }: ShareDialogProps) {
           </div>
 
           <p className="border-t border-border pt-4 text-2xs leading-relaxed text-muted-foreground">
-            Shares are counted by channel. No third-party tracking pixels are loaded here.
+            We count shares by channel and nothing more. No outside trackers are loaded here.
           </p>
         </DialogContent>
       </Dialog>

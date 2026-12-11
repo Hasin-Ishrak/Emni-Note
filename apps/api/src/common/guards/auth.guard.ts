@@ -45,18 +45,25 @@ export class AuthGuard implements CanActivate {
           name: users.name,
           role: users.role,
           timezone: users.timezone,
+          passwordChangedAt: users.passwordChangedAt,
         })
         .from(users)
         .where(eq(users.id, payload.sub))
         .limit(1);
 
       if (!row) throw new AppError('UNAUTHENTICATED');
-      request.user = row;
+      // A password change signs out every other session at once, not when their token expires.
+      const issuedAtMs = payload.iatMs ?? payload.iat * 1000;
+      if (row.passwordChangedAt && issuedAtMs < row.passwordChangedAt.getTime()) {
+        throw new AppError('UNAUTHENTICATED');
+      }
+      const { passwordChangedAt: _changedAt, ...user } = row;
+      request.user = user;
 
       const store = requestContext.getStore();
       if (store) {
-        store.userId = row.id;
-        store.role = row.role;
+        store.userId = user.id;
+        store.role = user.role;
       }
       return true;
     } catch (error) {

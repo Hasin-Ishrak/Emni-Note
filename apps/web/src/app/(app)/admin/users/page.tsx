@@ -1,32 +1,58 @@
 'use client';
 
-import { Suspense, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { Suspense, useMemo, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Search, ShieldAlert, Trash2, Users } from 'lucide-react';
+import type { ColumnDef } from '@tanstack/react-table';
+import {
+  BadgeCheck,
+  MoreHorizontal,
+  ShieldCheck,
+  ShieldOff,
+  Sparkles,
+  Trash2,
+  UserCog,
+  Users,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { USER_ROLES, type PublicUserDto, type UserRole } from '@emni/shared';
 import {
   deleteUser,
   errorHint,
   errorMessage,
-  getUsers,
+  getUsersPage,
   isAbortError,
   updateUserRole,
+  updateUserTrust,
 } from '@/lib/api';
-import { queryKeys } from '@/lib/query-keys';
-import { useCursorPager, useDebouncedValue } from '@/lib/use-cursor-pager';
+import { useAuth } from '@/lib/auth-context';
 import { formatDate } from '@/lib/format';
+import { roleLabel, TRUST_LABELS } from '@/lib/labels';
 import { initials } from '@/lib/utils';
+import {
+  DataTable,
+  DataTableColumnHeader,
+  DataTableSkeleton,
+  DataTableToolbar,
+  DataTableTruncate,
+  toApiParams,
+  useDataTable,
+  useDataTableQuery,
+} from '@/components/data-table';
 import { PageHeader } from '@/components/page-header';
 import { QueryError } from '@/components/query-error';
 import { ConfirmDialog } from '@/components/confirm-dialog';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Skeleton } from '@/components/ui/skeleton';
-import { EmptyState } from '@/components/ui/empty-state';
 import { Badge } from '@/components/ui/badge';
-import { Pagination } from '@/components/ui/pagination';
+import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   Select,
   SelectContent,
@@ -34,313 +60,344 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 
-const ROLE_LABELS: Record<UserRole, string> = {
-  AUTHOR: 'Author',
-  VIEWER: 'Reader',
-  ADMIN: 'Administrator',
+const TRUST_THRESHOLD = 3;
+const DEFAULT_SORTING = [{ id: 'createdAt', desc: true }];
+
+const ROLE_HINTS: Record<UserRole, string> = {
+  AUTHOR: 'Writes notes. New notes go to review until trusted.',
+  VIEWER: 'Reads, likes and comments. Does not write.',
+  MODERATOR: 'Writes, reviews and hides notes. No access to users or the audit log.',
+  ADMIN: 'Everything, including people and the audit log.',
 };
 
-function UsersContent() {
-  const searchParams = useSearchParams();
-  const queryClient = useQueryClient();
-  const pager = useCursorPager({ defaultLimit: 20 });
+interface RowActions {
+  meId: string | null;
+  onRole: (user: PublicUserDto) => void;
+  onTrust: (user: PublicUserDto) => void;
+  onDelete: (user: PublicUserDto) => void;
+}
 
-  const initialRole = (searchParams.get('role') ?? 'ALL') as UserRole | 'ALL';
-  const [role, setRole] = useState<UserRole | 'ALL'>(
-    USER_ROLES.includes(initialRole as UserRole) ? initialRole : 'ALL',
+function TrustCell({ user }: { user: PublicUserDto }) {
+  if (user.role === 'VIEWER')
+    return <span className="text-xs text-muted-foreground">Not writing</span>;
+  if (user.role === 'MODERATOR' || user.role === 'ADMIN') {
+    return <span className="text-xs text-muted-foreground">Goes live directly</span>;
+  }
+  if (user.trusted) {
+    return (
+      <Badge variant="success">
+        <BadgeCheck aria-hidden="true" />
+        {TRUST_LABELS.trusted}
+      </Badge>
+    );
+  }
+  return (
+    <Badge variant="muted">
+      <Sparkles aria-hidden="true" />
+      {Math.min(user.approvedCount, TRUST_THRESHOLD)} of {TRUST_THRESHOLD} approvals
+    </Badge>
   );
-  const [search, setSearch] = useState(searchParams.get('q') ?? '');
-  const debouncedSearch = useDebouncedValue(search, 350);
-  const lastQuery = useRef(searchParams.get('q') ?? '');
+}
+
+function buildColumns(actions: RowActions): ColumnDef<PublicUserDto, unknown>[] {
+  return [
+    {
+      accessorKey: 'name',
+      header: ({ column }) => <DataTableColumnHeader column={column} title="Name" />,
+      meta: { label: 'Name' },
+      enableHiding: false,
+      cell: ({ row }) => {
+        const user = row.original;
+        return (
+          <div className="flex min-w-0 items-center gap-3">
+            <span
+              className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand-soft text-2xs font-semibold text-brand"
+              aria-hidden="true"
+            >
+              {initials(user.name)}
+            </span>
+            <div className="min-w-0">
+              <DataTableTruncate text={user.name} maxWidth="14rem" className="font-medium" />
+              {user.id === actions.meId && (
+                <span className="text-2xs text-muted-foreground">This is you</span>
+              )}
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      accessorKey: 'email',
+      header: ({ column }) => <DataTableColumnHeader column={column} title="Email" />,
+      meta: { label: 'Email' },
+      cell: ({ row }) => (
+        <DataTableTruncate
+          text={row.original.email}
+          maxWidth="16rem"
+          className="text-muted-foreground"
+        />
+      ),
+    },
+    {
+      accessorKey: 'role',
+      header: ({ column }) => <DataTableColumnHeader column={column} title="Role" />,
+      meta: {
+        label: 'Role',
+        variant: 'select',
+        options: USER_ROLES.map((role) => ({ value: role, label: roleLabel(role) })),
+      },
+      cell: ({ row }) => (
+        <Badge variant={row.original.role === 'ADMIN' ? 'default' : 'outline'}>
+          {roleLabel(row.original.role)}
+        </Badge>
+      ),
+    },
+    {
+      id: 'trusted',
+      accessorFn: (user) => user.trusted,
+      header: ({ column }) => <DataTableColumnHeader column={column} title="Trust" />,
+      enableSorting: false,
+      meta: {
+        label: 'Trust',
+        variant: 'select',
+        options: [
+          { value: 'true', label: TRUST_LABELS.trusted },
+          { value: 'false', label: TRUST_LABELS.untrusted },
+        ],
+      },
+      cell: ({ row }) => <TrustCell user={row.original} />,
+    },
+    {
+      accessorKey: 'createdAt',
+      header: ({ column }) => <DataTableColumnHeader column={column} title="Joined" />,
+      meta: { label: 'Joined', className: 'whitespace-nowrap' },
+      cell: ({ row }) => (
+        <time dateTime={row.original.createdAt} className="text-sm text-muted-foreground">
+          {formatDate(row.original.createdAt)}
+        </time>
+      ),
+    },
+    {
+      id: 'actions',
+      enableSorting: false,
+      enableHiding: false,
+      size: 56,
+      header: () => <span className="sr-only">Actions</span>,
+      cell: ({ row }) => {
+        const user = row.original;
+        const isMe = user.id === actions.meId;
+        const canTrust = user.role === 'AUTHOR';
+        return (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" aria-label={`Actions for ${user.name}`}>
+                <MoreHorizontal className="size-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuLabel className="truncate">{user.name}</DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={isMe} onSelect={() => actions.onRole(user)}>
+                <UserCog className="size-4" aria-hidden="true" />
+                Change role
+              </DropdownMenuItem>
+              {canTrust && (
+                <DropdownMenuItem onSelect={() => actions.onTrust(user)}>
+                  {user.trusted ? (
+                    <ShieldOff className="size-4" aria-hidden="true" />
+                  ) : (
+                    <ShieldCheck className="size-4" aria-hidden="true" />
+                  )}
+                  {user.trusted ? 'Untrust' : 'Trust'}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                disabled={isMe}
+                onSelect={() => actions.onDelete(user)}
+                className="text-destructive focus:text-destructive"
+              >
+                <Trash2 className="size-4" aria-hidden="true" />
+                Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        );
+      },
+    },
+  ];
+}
+
+function RoleDialog({
+  user,
+  onOpenChange,
+  onConfirm,
+  pending,
+}: {
+  user: PublicUserDto | null;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: (role: UserRole) => void;
+  pending: boolean;
+}) {
+  const [role, setRole] = useState<UserRole>(user?.role ?? 'AUTHOR');
+  return (
+    <ConfirmDialog
+      open={Boolean(user)}
+      onOpenChange={onOpenChange}
+      title="Change role"
+      description={user ? `Choose what ${user.name} can do on the desk.` : ''}
+      confirmLabel="Save role"
+      onConfirm={() => onConfirm(role)}
+      pending={pending}
+    >
+      <div className="space-y-2">
+        <Label htmlFor="role-select">Role</Label>
+        <Select value={role} onValueChange={(value) => setRole(value as UserRole)}>
+          <SelectTrigger id="role-select">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {USER_ROLES.map((option) => (
+              <SelectItem key={option} value={option}>
+                {roleLabel(option)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="text-xs leading-relaxed text-muted-foreground">{ROLE_HINTS[role]}</p>
+      </div>
+    </ConfirmDialog>
+  );
+}
+
+function UsersTable() {
+  const queryClient = useQueryClient();
+  const { user: me } = useAuth();
+  const [roleTarget, setRoleTarget] = useState<PublicUserDto | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PublicUserDto | null>(null);
 
-  const { updateQuery } = pager;
-  useEffect(() => {
-    const next = debouncedSearch.trim();
-    if (next === lastQuery.current) return;
-    lastQuery.current = next;
-    updateQuery({ q: next || null });
-  }, [debouncedSearch, updateQuery]);
-
-  const params = {
-    limit: pager.limit,
-    cursor: pager.cursor,
-    role: role === 'ALL' ? undefined : role,
-    q: debouncedSearch.trim() || undefined,
+  const onSettled = () => {
+    void queryClient.invalidateQueries({ queryKey: ['users'] });
+    void queryClient.invalidateQueries({ queryKey: ['audit'] });
+  };
+  const onError = (error: unknown) => {
+    if (isAbortError(error)) return;
+    toast.error(errorMessage(error), { description: errorHint(error) });
   };
 
-  const usersQuery = useQuery({
-    queryKey: queryKeys.users(params),
-    queryFn: ({ signal }) => getUsers(params, signal),
-    placeholderData: keepPreviousData,
+  const roleMutation = useMutation({
+    mutationFn: ({ id, role }: { id: string; role: UserRole }) => updateUserRole(id, role),
+    onSuccess: ({ user, notice }) => {
+      setRoleTarget(null);
+      toast.success(notice?.text ?? `${user.name} is now ${roleLabel(user.role).toLowerCase()}.`);
+    },
+    onError,
+    onSettled,
   });
 
-  const roleMutation = useMutation({
-    mutationFn: ({ user, nextRole }: { user: PublicUserDto; nextRole: UserRole }) =>
-      updateUserRole(user.id, nextRole),
-    onSuccess: ({ notice }) => {
-      toast.success(notice?.text ?? 'Role updated.');
-      void queryClient.invalidateQueries({ queryKey: ['users'] });
-      void queryClient.invalidateQueries({ queryKey: ['audit'] });
+  const trustMutation = useMutation({
+    mutationFn: (user: PublicUserDto) => updateUserTrust(user.id, !user.trusted),
+    onSuccess: ({ user, notice }) => {
+      toast.success(
+        notice?.text ??
+          (user.trusted
+            ? `${user.name} is trusted. Their notes go live without review.`
+            : `${user.name} is back to review.`),
+      );
     },
-    onError: (error) => {
-      if (isAbortError(error)) return;
-      toast.error(errorMessage(error), { description: errorHint(error) });
-    },
+    onError,
+    onSettled,
   });
 
   const deleteMutation = useMutation({
     mutationFn: (user: PublicUserDto) => deleteUser(user.id),
     onSuccess: (notice) => {
       setDeleteTarget(null);
-      toast.success(notice?.text ?? 'User deleted.');
-      void queryClient.invalidateQueries({ queryKey: ['users'] });
-      void queryClient.invalidateQueries({ queryKey: ['audit'] });
+      toast.success(notice?.text ?? 'The account is deleted.');
     },
-    onError: (error) => {
-      if (isAbortError(error)) return;
-      toast.error(errorMessage(error), { description: errorHint(error) });
-    },
+    onError,
+    onSettled,
   });
 
-  const changeRoleFilter = (next: UserRole | 'ALL') => {
-    setRole(next);
-    updateQuery({ role: next === 'ALL' ? null : next });
-  };
+  const { mutate: toggleTrust } = trustMutation;
+  const meId = me?.id ?? null;
+  const columns = useMemo(
+    () =>
+      buildColumns({
+        meId,
+        onRole: setRoleTarget,
+        onTrust: (user) => toggleTrust(user),
+        onDelete: setDeleteTarget,
+      }),
+    [meId, toggleTrust],
+  );
 
-  const hasFilters = role !== 'ALL' || search.trim().length > 0;
-  const items = usersQuery.data?.items ?? [];
+  const query = useDataTableQuery({ columns, defaultSorting: DEFAULT_SORTING });
+  const list = useQuery({
+    queryKey: ['users', 'page', query],
+    queryFn: ({ signal }) => getUsersPage(toApiParams(query), signal),
+    placeholderData: keepPreviousData,
+  });
+  const { table } = useDataTable({
+    columns,
+    defaultSorting: DEFAULT_SORTING,
+    data: list.data?.data ?? [],
+    pageInfo: list.data?.pageInfo,
+    enableRowSelection: false,
+    getRowId: (row) => row.id,
+  });
+
+  if (list.isError && !list.data) {
+    return <QueryError error={list.error} onRetry={() => void list.refetch()} />;
+  }
+  if (list.isPending) {
+    return <DataTableSkeleton columnCount={columns.length} filterCount={2} />;
+  }
 
   return (
-    <div>
-      <PageHeader
-        label="Administration"
-        title="People at the desk."
-        description="Change roles carefully. Administrators can review and publish; authors can write; readers can only engage with published notes."
-      />
-
-      <div className="mb-5 flex items-start gap-3 rounded-xl border border-signal/35 bg-signal-soft/50 px-4 py-3 text-sm leading-relaxed">
-        <ShieldAlert className="mt-0.5 size-4 shrink-0 text-signal" aria-hidden="true" />
-        <p>
-          A workspace must keep at least one administrator. Removing or demoting the last one is
-          blocked and reported here.
-        </p>
-      </div>
-
-      <div className="flex flex-col gap-3 border-b border-border pb-5 lg:flex-row lg:items-center lg:justify-between">
-        <div className="relative w-full max-w-sm">
-          <Search
-            className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <label htmlFor="users-search" className="sr-only">
-            Search people by name or email
-          </label>
-          <Input
-            id="users-search"
-            name="q"
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search name or email…"
-            autoComplete="off"
-            spellCheck={false}
-            className="pl-10"
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            value={role}
-            onValueChange={(value) => changeRoleFilter(value as UserRole | 'ALL')}
-          >
-            <SelectTrigger className="w-[11rem]" aria-label="Filter by role">
-              <SelectValue placeholder="All roles" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ALL">All roles</SelectItem>
-              {USER_ROLES.map((option) => (
-                <SelectItem key={option} value={option}>
-                  {ROLE_LABELS[option]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {hasFilters && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setRole('ALL');
-                setSearch('');
-                lastQuery.current = '';
-                updateQuery({ role: null, q: null });
-              }}
-            >
-              Clear
-            </Button>
-          )}
-        </div>
-      </div>
-
-      <div className="mt-1" aria-busy={usersQuery.isFetching}>
-        {usersQuery.isPending && (
-          <div className="space-y-3 py-6" aria-hidden="true">
-            {Array.from({ length: 6 }).map((_, index) => (
-              <Skeleton key={index} className="h-14 w-full" />
-            ))}
+    <>
+      <DataTable
+        table={table}
+        isFetching={list.isFetching}
+        noun={['person', 'people']}
+        empty={
+          <div className="mx-auto max-w-sm space-y-1">
+            <Users className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
+            <p className="font-serif text-lg font-medium">No one matches.</p>
+            <p className="text-sm text-muted-foreground">Try another name, or clear the filters.</p>
           </div>
-        )}
+        }
+      >
+        <DataTableToolbar table={table} searchPlaceholder="Search by name or email…" />
+      </DataTable>
 
-        {usersQuery.isError && !usersQuery.isPending && (
-          <QueryError error={usersQuery.error} onRetry={() => void usersQuery.refetch()} className="my-6" />
-        )}
-
-        {!usersQuery.isPending && !usersQuery.isError && items.length === 0 && (
-          <EmptyState
-            icon={hasFilters ? Search : Users}
-            title={hasFilters ? 'No people match.' : 'No accounts yet.'}
-            description={
-              hasFilters
-                ? 'Try a different name, email, or role. Clear the filters to see everyone.'
-                : 'Accounts appear here after registration.'
-            }
-            className="my-6"
-            action={
-              hasFilters ? (
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setRole('ALL');
-                    setSearch('');
-                    lastQuery.current = '';
-                    updateQuery({ role: null, q: null });
-                  }}
-                >
-                  Clear filters
-                </Button>
-              ) : undefined
-            }
-          />
-        )}
-
-        {!usersQuery.isPending && !usersQuery.isError && items.length > 0 && (
-          <>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Person</TableHead>
-                  <TableHead className="w-[12rem]">Role</TableHead>
-                  <TableHead className="hidden md:table-cell">Timezone</TableHead>
-                  <TableHead className="hidden w-[8rem] lg:table-cell">Joined</TableHead>
-                  <TableHead className="w-[5rem] text-right">Remove</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {items.map((person) => (
-                  <TableRow key={person.id}>
-                    <TableCell>
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span
-                          className="flex size-9 shrink-0 items-center justify-center rounded-full border border-border bg-brand-soft text-2xs font-semibold text-brand"
-                          aria-hidden="true"
-                        >
-                          {initials(person.name)}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium">{person.name}</p>
-                          <p className="truncate text-2xs text-muted-foreground">{person.email}</p>
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <Select
-                          value={person.role}
-                          onValueChange={(value) =>
-                            roleMutation.mutate({ user: person, nextRole: value as UserRole })
-                          }
-                          disabled={
-                            roleMutation.isPending && roleMutation.variables?.user.id === person.id
-                          }
-                        >
-                          <SelectTrigger
-                            className="h-9 w-[10.5rem] text-xs"
-                            aria-label={`Role for ${person.name}`}
-                          >
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {USER_ROLES.map((option) => (
-                              <SelectItem key={option} value={option}>
-                                {ROLE_LABELS[option]}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        {person.role === 'ADMIN' && <Badge variant="warning">Admin</Badge>}
-                        {roleMutation.isPending && roleMutation.variables?.user.id === person.id && (
-                          <Loader2 className="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden text-xs text-muted-foreground md:table-cell">
-                      {person.timezone}
-                    </TableCell>
-                    <TableCell className="hidden text-xs text-muted-foreground lg:table-cell">
-                      {formatDate(person.createdAt)}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex justify-end">
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          onClick={() => setDeleteTarget(person)}
-                          aria-label={`Delete account for ${person.name}`}
-                        >
-                          <Trash2 className="size-4" aria-hidden="true" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-
-            <Pagination
-              page={pager.page}
-              pageSize={pager.limit}
-              canPrev={pager.canPrev}
-              canNext={usersQuery.data?.pageInfo.hasNext ?? false}
-              onPrev={pager.prev}
-              onNext={() => pager.next(usersQuery.data?.pageInfo.nextCursor ?? null)}
-              onPageSize={pager.setLimit}
-              disabled={usersQuery.isFetching}
-              itemLabel="People"
-              className="mt-6"
-            />
-          </>
-        )}
-      </div>
+      <RoleDialog
+        key={roleTarget?.id ?? 'none'}
+        user={roleTarget}
+        onOpenChange={(open) => {
+          if (!open && !roleMutation.isPending) setRoleTarget(null);
+        }}
+        onConfirm={(role) => {
+          if (!roleTarget) return;
+          if (role === roleTarget.role) {
+            setRoleTarget(null);
+            return;
+          }
+          roleMutation.mutate({ id: roleTarget.id, role });
+        }}
+        pending={roleMutation.isPending}
+      />
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
+          if (!open && !deleteMutation.isPending) setDeleteTarget(null);
         }}
         title="Delete this account?"
         description={
           deleteTarget
-            ? `${deleteTarget.name} (${deleteTarget.email}) will lose access immediately. Their published notes remain on the shelf. This cannot be undone.`
+            ? `${deleteTarget.name} and their notes, comments and likes will be removed. This cannot be undone.`
             : ''
         }
         confirmLabel="Delete account"
@@ -350,22 +407,21 @@ function UsersContent() {
           if (deleteTarget) deleteMutation.mutate(deleteTarget);
         }}
       />
-    </div>
+    </>
   );
 }
 
 export default function AdminUsersPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="space-y-4">
-          <Skeleton className="h-10 w-64" />
-          <Skeleton className="h-20 w-full" />
-          <Skeleton className="h-64 w-full" />
-        </div>
-      }
-    >
-      <UsersContent />
-    </Suspense>
+    <div>
+      <PageHeader
+        label="Administration"
+        title="Users."
+        description="Everyone with a key to the desk. Change roles, grant trust, or close an account."
+      />
+      <Suspense fallback={<Skeleton className="h-96 w-full rounded-xl" />}>
+        <UsersTable />
+      </Suspense>
+    </div>
   );
 }

@@ -73,6 +73,9 @@ const config: Config = {
       },
       fontSize: {
         '2xs': ['0.6875rem', { lineHeight: '1rem', letterSpacing: '0.02em' }],
+        'display-sm': ['clamp(1.75rem, 1.4rem + 1.5vw, 2.35rem)', { lineHeight: '1.08', letterSpacing: '-0.03em' }],
+        'display-md': ['clamp(2.15rem, 1.6rem + 2.6vw, 3.4rem)', { lineHeight: '1.04', letterSpacing: '-0.035em' }],
+        'display-lg': ['clamp(2.6rem, 1.7rem + 4.4vw, 4.75rem)', { lineHeight: '0.98', letterSpacing: '-0.045em' }],
       },
       letterSpacing: {
         tightest: '-0.045em',
@@ -84,6 +87,10 @@ const config: Config = {
       boxShadow: {
         paper: '0 1px 0 0 hsl(var(--border)), 0 18px 40px -28px hsl(var(--foreground) / 0.35)',
         lift: '0 24px 60px -36px hsl(var(--foreground) / 0.45)',
+        soft: '0 1px 2px hsl(var(--foreground) / 0.04), 0 10px 30px -22px hsl(var(--foreground) / 0.28)',
+        'soft-hover':
+          '0 1px 2px hsl(var(--foreground) / 0.05), 0 22px 44px -26px hsl(var(--foreground) / 0.38)',
+        glow: '0 0 0 1px hsl(var(--brand) / 0.12), 0 18px 48px -28px hsl(var(--brand) / 0.55)',
       },
       keyframes: {
         'accordion-down': {
@@ -110,6 +117,10 @@ const config: Config = {
           '0%, 100%': { opacity: '1' },
           '50%': { opacity: '0.45' },
         },
+        'fade-up': {
+          from: { opacity: '0', transform: 'translateY(8px)' },
+          to: { opacity: '1', transform: 'translateY(0)' },
+        },
       },
       animation: {
         'accordion-down': 'accordion-down 0.2s ease-out',
@@ -118,6 +129,7 @@ const config: Config = {
         'sheet-in': 'sheet-in 0.28s cubic-bezier(0.22, 1, 0.36, 1)',
         'rule-draw': 'rule-draw 0.6s cubic-bezier(0.22, 1, 0.36, 1) both',
         'soft-pulse': 'soft-pulse 1.8s ease-in-out infinite',
+        'fade-up': 'fade-up 0.5s cubic-bezier(0.22, 1, 0.36, 1) both',
       },
     },
   },

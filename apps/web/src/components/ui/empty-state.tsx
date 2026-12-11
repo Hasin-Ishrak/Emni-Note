@@ -22,21 +22,41 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        'flex flex-col items-start justify-center rounded-xl border border-dashed border-border bg-card/50 transition-all duration-200',
-        compact ? 'gap-2 p-5' : 'gap-3 px-6 py-14 shadow-[0_1px_2px_hsl(var(--foreground)/0.03)] sm:px-10',
+        'relative flex min-w-0 flex-col overflow-hidden rounded-2xl border border-dashed border-border bg-card/50',
+        compact
+          ? 'items-start gap-2 p-5'
+          : 'items-center gap-3 px-6 py-14 text-center sm:px-10 sm:py-16',
         className,
       )}
     >
+      {!compact && (
+        <div
+          className="pointer-events-none absolute inset-0 hero-glow opacity-60"
+          aria-hidden="true"
+        />
+      )}
       {Icon && (
-        <span className="mb-1 inline-flex size-10 items-center justify-center rounded-lg border border-border bg-background text-brand shadow-sm">
-          <Icon className="size-4" aria-hidden="true" />
+        <span
+          className={cn(
+            'relative inline-flex items-center justify-center rounded-full bg-brand-soft text-brand ring-1 ring-brand/15',
+            compact ? 'size-9' : 'mb-1 size-12',
+          )}
+        >
+          <Icon className={compact ? 'size-4' : 'size-5'} aria-hidden="true" />
         </span>
       )}
-      <h3 className={cn('font-serif font-medium tracking-tight', compact ? 'text-lg' : 'text-2xl')}>
+      <h3
+        className={cn(
+          'relative max-w-full font-serif font-medium tracking-tight [overflow-wrap:anywhere]',
+          compact ? 'text-lg' : 'text-2xl',
+        )}
+      >
         {title}
       </h3>
-      <p className="max-w-md text-sm leading-relaxed text-muted-foreground">{description}</p>
-      {action && <div className="mt-3">{action}</div>}
+      <p className="relative max-w-md text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+        {description}
+      </p>
+      {action && <div className="relative mt-3 flex flex-wrap justify-center gap-2">{action}</div>}
     </div>
   );
 }

@@ -1,33 +1,36 @@
 import Link from 'next/link';
-import { ArrowLeft, SearchX } from 'lucide-react';
+import { ArrowLeft, Compass } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
-export const metadata = { title: 'Not found' };
+export const metadata = { title: 'Page not found' };
 
 export default function NotFound() {
   return (
-    <main className="mx-auto flex min-h-[70vh] max-w-xl flex-col items-start justify-center px-6">
-      <span className="label">404 · Off the shelf</span>
-      <h1 className="mt-3 font-serif text-4xl font-medium tracking-tight sm:text-5xl">
-        This page is not on the desk.
-      </h1>
-      <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
-        The note may have been unpublished, removed, or never written. The public shelf only shows
-        work that has been approved.
-      </p>
-      <div className="mt-7 flex flex-wrap gap-3">
-        <Button asChild>
-          <Link href="/">
-            <ArrowLeft className="size-4" aria-hidden="true" />
-            Back to reading
-          </Link>
-        </Button>
-        <Button asChild variant="outline">
-          <Link href="/dashboard">
-            <SearchX className="size-4" aria-hidden="true" />
-            Open your desk
-          </Link>
-        </Button>
+    <main id="main" className="relative flex min-h-dvh items-center overflow-hidden">
+      <div className="pointer-events-none absolute inset-0 hero-glow" aria-hidden="true" />
+      <div className="relative mx-auto flex w-full max-w-xl flex-col items-start px-4 py-20 sm:px-6">
+        <span className="flex size-12 items-center justify-center rounded-full bg-brand-soft text-brand ring-1 ring-brand/15">
+          <Compass className="size-5" aria-hidden="true" />
+        </span>
+        <p className="eyebrow mt-8">Error 404</p>
+        <h1 className="mt-4 font-serif text-display-md font-medium text-balance">
+          This page wandered off.
+        </h1>
+        <p className="mt-5 text-base leading-relaxed text-muted-foreground">
+          The note may have been taken down, or it was never written. Only notes that are live
+          appear here, so the rest of the desk is just a click away.
+        </p>
+        <div className="mt-8 flex flex-wrap gap-3">
+          <Button asChild>
+            <Link href="/">
+              <ArrowLeft className="size-4" aria-hidden="true" />
+              Back to reading
+            </Link>
+          </Button>
+          <Button asChild variant="outline">
+            <Link href="/dashboard">Open your desk</Link>
+          </Button>
+        </div>
       </div>
     </main>
   );
