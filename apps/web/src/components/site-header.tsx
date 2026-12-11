@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 import { ThemeToggle } from '@/components/ui/theme-toggle';
 import { Button } from '@/components/ui/button';
 import { UserMenu } from '@/components/user-menu';
+import { NotificationBell } from '@/components/notifications/notification-bell';
 
 export function SiteHeader() {
   const pathname = usePathname();
@@ -71,6 +72,7 @@ export function SiteHeader() {
             </Link>
           )}
           <ThemeToggle />
+          {user && <NotificationBell />}
           {isLoading ? (
             <div className="size-11 animate-pulse rounded-full bg-muted" aria-hidden="true" />
           ) : user ? (

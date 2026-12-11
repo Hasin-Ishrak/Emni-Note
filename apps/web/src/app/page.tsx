@@ -1,9 +1,9 @@
 'use client';
 
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { ArrowRight, BookOpen, Feather, Search, Sparkles } from 'lucide-react';
 import type { NoteCategory } from '@emni/shared';
 import { getPublicNotes } from '@/lib/api';
@@ -11,6 +11,8 @@ import { useAuth } from '@/lib/auth-context';
 import { queryKeys } from '@/lib/query-keys';
 import { useCursorPager, useDebouncedValue } from '@/lib/use-cursor-pager';
 import { canWriteRole, categoryLabel } from '@/lib/labels';
+import { usePublicEvents, type Announcement } from '@/lib/public-events';
+import { NewNotesPill } from '@/components/notifications/new-notes-pill';
 import { Reveal } from '@/components/motion/reveal';
 import { SiteHeader } from '@/components/site-header';
 import { SiteFooter } from '@/components/site-footer';
@@ -66,6 +68,16 @@ function FeedContent() {
   const debouncedSearch = useDebouncedValue(search, 350);
   const lastQuery = useRef(searchParams.get('q') ?? '');
   const [today, setToday] = useState('');
+  const queryClient = useQueryClient();
+  const feedTop = useRef<HTMLElement>(null);
+  const [freshCount, setFreshCount] = useState(0);
+
+  // New notes announced while reading: offer them with a soft pill instead of
+  // shifting the feed under the reader's eyes.
+  const onAnnounced = useCallback((announcement: Announcement) => {
+    setFreshCount((current) => current + announcement.count);
+  }, []);
+  usePublicEvents(user?.id ?? null, onAnnounced);
 
   useEffect(() => {
     setToday(
@@ -103,6 +115,18 @@ function FeedContent() {
   const handleCategory = (next: NoteCategory | 'ALL') => {
     setCategory(next);
     updateQuery({ category: next === 'ALL' ? null : next });
+  };
+
+  const showFresh = () => {
+    setFreshCount(0);
+    if (pager.page > 1) pager.reset();
+    void queryClient.invalidateQueries({ queryKey: ['notes', 'public'] });
+    const top = feedTop.current;
+    if (top) {
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const y = top.getBoundingClientRect().top + window.scrollY - 88;
+      window.scrollTo({ top: Math.max(0, y), behavior: reduced ? 'auto' : 'smooth' });
+    }
   };
 
   const clearFilters = () => {
@@ -220,11 +244,13 @@ function FeedContent() {
         </section>
 
         <section
+          ref={feedTop}
           className="mx-auto max-w-sheet px-4 py-10 sm:px-5 lg:px-8 lg:py-14"
           aria-labelledby="feed-title"
         >
           <div className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_17rem] lg:gap-16">
             <div className="min-w-0">
+              <NewNotesPill count={freshCount} onShow={showFresh} className="-mt-4 mb-4" />
               <div className="flex flex-col gap-4 pb-6 sm:flex-row sm:items-end sm:justify-between">
                 <div className="min-w-0">
                   <h2 id="feed-title" className="font-serif text-3xl font-medium tracking-tight">

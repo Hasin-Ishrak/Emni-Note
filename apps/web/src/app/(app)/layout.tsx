@@ -7,8 +7,9 @@ import {
   BookOpen,
   ClipboardCheck,
   EyeOff,
+  Files,
+  Hourglass,
   LayoutDashboard,
-  ListOrdered,
   Menu,
   ScrollText,
   Shield,
@@ -20,6 +21,7 @@ import type { UserRole } from '@emni/shared';
 import { canModerateRole, canWriteRole, roleLabel } from '@/lib/labels';
 import { ThemeToggle } from '@/components/ui/theme-toggle';
 import { UserMenu } from '@/components/user-menu';
+import { NotificationBell } from '@/components/notifications/notification-bell';
 import { Button } from '@/components/ui/button';
 import {
   Sheet,
@@ -62,7 +64,8 @@ function navSectionsFor(role: UserRole): NavSection[] {
       title: 'Writing',
       items: [
         { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, exact: true },
-        { href: '/dashboard/queue', label: 'Queue', icon: ListOrdered },
+        { href: '/dashboard/posts', label: 'My posts', icon: Files },
+        { href: '/dashboard/queue', label: 'Waiting room', icon: Hourglass },
       ],
     });
   }
@@ -279,7 +282,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <UserMenu full />
           <div className="mt-2 flex items-center justify-between px-2">
             <span className="text-2xs text-muted-foreground">Theme</span>
-            <ThemeToggle />
+            <div className="flex items-center gap-1">
+              <NotificationBell />
+              <ThemeToggle />
+            </div>
           </div>
         </div>
       </aside>
@@ -298,6 +304,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <Brand compact />
           </div>
           <div className="flex items-center gap-1">
+            <NotificationBell />
             <ThemeToggle />
             <UserMenu />
           </div>

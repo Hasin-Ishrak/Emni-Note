@@ -17,6 +17,7 @@ import { CategoryBadge } from '@/components/status-badge';
 import { LikeButton } from '@/components/notes/like-button';
 import { ShareDialog } from '@/components/notes/share-dialog';
 import { CommentsSection } from '@/components/notes/comments-section';
+import { NoteGallery } from '@/components/notes/note-gallery';
 import { HideNoteButton } from '@/components/moderation/hide-note-button';
 import { QueryError } from '@/components/query-error';
 import { Button } from '@/components/ui/button';
@@ -219,6 +220,7 @@ export default function NotePage() {
                   className="prose-note mt-10 max-w-prose"
                   dangerouslySetInnerHTML={{ __html: note.content }}
                 />
+                <NoteGallery images={note.attachments} title={note.title} />
 
                 <div className="mt-14 flex max-w-prose flex-col gap-3 border-t border-border pt-6 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
                   <p className="min-w-0 [overflow-wrap:anywhere]">

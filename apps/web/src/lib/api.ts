@@ -416,34 +416,114 @@ export async function deleteNote(id: string): Promise<ApiNotice | undefined> {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Queue                                                                       */
+/* Queue, media and batches (round 3)                                          */
 /* -------------------------------------------------------------------------- */
 
-export async function getQueue(signal?: AbortSignal): Promise<QueueSnapshotDto> {
-  const res = await request<QueueSnapshotDto>('/queue', { signal });
+type QueueRow = import('@emni/shared').QueueRowDto;
+type QueueBatch = import('@emni/shared').QueueBatchDto;
+type QueueMoveInput = import('@emni/shared').MoveQueueItemInput;
+type QueueMoveResult = import('@emni/shared').QueueMoveResultDto;
+type PostAllResult = import('@emni/shared').PostAllResultDto;
+type MediaSignature = import('@emni/shared').MediaSignatureDto;
+type Attachment = import('@emni/shared').AttachmentDto;
+type RegisterAttachment = import('@emni/shared').RegisterAttachmentInput;
+
+/**
+ * `GET /queue`: the waiting room table, page based. Sending notes come first and
+ * `position` is the rank across all pages. Params: page, perPage, q, category.
+ */
+export function getQueuePage(
+  params: TableParams,
+  signal?: AbortSignal,
+): Promise<PagedList<QueueRow>> {
+  return requestPage<QueueRow>('/queue', params, signal);
+}
+
+/** `GET /queue/snapshot`: the same counts the SSE snapshot carries. */
+export async function getQueueSnapshot(signal?: AbortSignal): Promise<QueueSnapshotDto> {
+  const res = await request<QueueSnapshotDto>('/queue/snapshot', { signal });
   return res.data;
 }
 
+/** `GET /queue/batch`: the running or most recent Post all batch, or null. */
+export async function getQueueBatch(signal?: AbortSignal): Promise<QueueBatch | null> {
+  const res = await request<{ batch: QueueBatch | null }>('/queue/batch', { signal });
+  return res.data?.batch ?? null;
+}
+
+/** `PATCH /queue/:noteId/position`: one step (`to`) or "place before" (`beforeNoteId`). */
+export async function moveQueueItem(
+  noteId: string,
+  input: QueueMoveInput,
+): Promise<{ result: QueueMoveResult; notice?: ApiNotice }> {
+  const res = await request<QueueMoveResult>(`/queue/${noteId}/position`, {
+    method: 'PATCH',
+    body: input,
+  });
+  return { result: res.data, ...(res.notice ? { notice: res.notice } : {}) };
+}
+
+/** `POST /notes/:id/queue`: adds a draft, sent back or failed note to the waiting room. */
 export async function queueNote(noteId: string): Promise<ApiNotice | undefined> {
   const res = await request<unknown>(`/notes/${noteId}/queue`, { method: 'POST' });
   return res.notice;
 }
 
+/** `DELETE /notes/:id/queue`: takes a waiting note back to the drafts. */
 export async function dequeueNote(noteId: string): Promise<ApiNotice | undefined> {
   const res = await request<unknown>(`/notes/${noteId}/queue`, { method: 'DELETE' });
   return res.notice;
 }
 
-export async function reorderQueue(noteIds: string[]): Promise<ApiNotice | undefined> {
-  const res = await request<unknown>('/queue/reorder', {
-    method: 'PATCH',
-    body: { noteIds },
-  });
-  return res.notice;
+/** `POST /queue/post-all`: every waiting note joins the batch and goes out one by one. */
+export async function postAllQueue(): Promise<{ result: PostAllResult; notice?: ApiNotice }> {
+  const res = await request<PostAllResult>('/queue/post-all', { method: 'POST' });
+  return { result: res.data, ...(res.notice ? { notice: res.notice } : {}) };
 }
 
-export async function postAllQueue(): Promise<ApiNotice | undefined> {
-  const res = await request<unknown>('/queue/post-all', { method: 'POST' });
+/** `POST /notes/:id/retry`: a note that did not send goes back into the batch. */
+export async function retryNote(
+  noteId: string,
+): Promise<{ result: PostAllResult; notice?: ApiNotice }> {
+  const res = await request<PostAllResult>(`/notes/${noteId}/retry`, { method: 'POST' });
+  return { result: res.data, ...(res.notice ? { notice: res.notice } : {}) };
+}
+
+/** `POST /media/sign`: a signature for one direct upload. 503 MEDIA_NOT_CONFIGURED without storage. */
+export async function signMediaUpload(): Promise<MediaSignature> {
+  const res = await request<MediaSignature>('/media/sign', { method: 'POST' });
+  return res.data;
+}
+
+/** `GET /notes/:id/attachments`. */
+export async function getNoteAttachments(
+  noteId: string,
+  signal?: AbortSignal,
+): Promise<Attachment[]> {
+  const res = await request<Attachment[]>(`/notes/${noteId}/attachments`, { signal });
+  return Array.isArray(res.data) ? res.data : [];
+}
+
+/** `POST /notes/:id/attachments`: registers an image after its direct upload. */
+export async function addNoteAttachment(
+  noteId: string,
+  input: RegisterAttachment,
+): Promise<{ attachment: Attachment; notice?: ApiNotice }> {
+  const res = await request<Attachment>(`/notes/${noteId}/attachments`, {
+    method: 'POST',
+    body: input,
+  });
+  return { attachment: res.data, ...(res.notice ? { notice: res.notice } : {}) };
+}
+
+/** `DELETE /notes/:id/attachments/:attachmentId`. */
+export async function removeNoteAttachment(
+  noteId: string,
+  attachmentId: string,
+): Promise<ApiNotice | undefined> {
+  const res = await request<unknown>(`/notes/${noteId}/attachments/${attachmentId}`, {
+    method: 'DELETE',
+  });
   return res.notice;
 }
 
@@ -715,4 +795,59 @@ export async function getHealthReady(signal?: AbortSignal): Promise<HealthReadyD
     });
   }
   return data;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Posts log and announcements (round 3)                                       */
+/* -------------------------------------------------------------------------- */
+
+type MyNoteCounts = import('@emni/shared').MyNoteCountsDto;
+type PublishRun = import('@emni/shared').PublishRunDto;
+type NotesAnnounced = import('@emni/shared').NotesAnnouncedEvent;
+
+/** One announcement as `GET /events/public/recent` lists it. `id` is the event id. */
+export type AnnouncementDto = NotesAnnounced & { id: string };
+
+/**
+ * `GET /notes/mine`: the writer's "My posts" log, page based.
+ * Params: page, perPage, sort (updatedAt.desc default, createdAt, publishedAt, title, status),
+ * q, status (comma separated), category, hidden (true or false).
+ */
+export function getMyNotesPage(
+  params: TableParams,
+  signal?: AbortSignal,
+): Promise<PagedList<NoteSummaryDto>> {
+  return requestPage<NoteSummaryDto>('/notes/mine', params, signal);
+}
+
+/** `GET /notes/mine/counts`: totals per status plus hidden, with no cap. */
+export async function getMyNoteCounts(signal?: AbortSignal): Promise<MyNoteCounts> {
+  const res = await request<MyNoteCounts>('/notes/mine/counts', { signal });
+  return res.data;
+}
+
+/** `GET /notes/:id/jobs`: every send of one note, newest first, with each attempt. */
+export async function getNoteJobs(noteId: string, signal?: AbortSignal): Promise<PublishRun[]> {
+  const res = await request<PublishRun[]>(`/notes/${noteId}/jobs`, { signal });
+  return Array.isArray(res.data) ? res.data : [];
+}
+
+/** `GET /events/public/recent`: recent announcements for the bell, newest first. */
+export async function getRecentAnnouncements(
+  limit = 20,
+  signal?: AbortSignal,
+): Promise<AnnouncementDto[]> {
+  const res = await request<AnnouncementDto[]>('/events/public/recent', {
+    query: { limit },
+    signal,
+  });
+  return Array.isArray(res.data) ? res.data : [];
+}
+
+/** `POST /moderation/announce-now` (admin): runs the announce step at once, for testing. */
+export async function announceNow(): Promise<NotesAnnounced | null> {
+  const res = await request<{ announced: NotesAnnounced | null }>('/moderation/announce-now', {
+    method: 'POST',
+  });
+  return res.data?.announced ?? null;
 }

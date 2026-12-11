@@ -6,6 +6,7 @@ import { Toaster } from 'sonner';
 import { QueryProvider } from '@/lib/query-client';
 import { AuthProvider } from '@/lib/auth-context';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { SendDeskProvider } from '@/components/send-desk/send-desk-provider';
 import './globals.css';
 
 const newsreader = Newsreader({
@@ -66,9 +67,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   >
                     Skip to content
                   </a>
-                  {children}
+                  <SendDeskProvider>{children}</SendDeskProvider>
                   <Toaster
-                    position="bottom-right"
+                    position="top-center"
                     closeButton
                     theme="system"
                     toastOptions={{
