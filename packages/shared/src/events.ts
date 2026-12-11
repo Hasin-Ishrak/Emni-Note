@@ -78,7 +78,8 @@ export interface ReviewDto {
   decision: ReviewDecision;
   message: string;
   createdAt: string;
-  admin: { id: string; name: string };
+  /** `id` is null once the reviewing admin's account has been deleted. */
+  admin: { id: string | null; name: string };
 }
 
 export interface CommentDto {

@@ -312,7 +312,7 @@ export class NotesService {
     const rows = await this.database.db
       .select({ review: reviews, adminName: users.name })
       .from(reviews)
-      .innerJoin(users, eq(users.id, reviews.adminId))
+      .leftJoin(users, eq(users.id, reviews.adminId))
       .where(eq(reviews.noteId, noteId))
       .orderBy(asc(reviews.createdAt), asc(reviews.id));
     return rows.map(toReviewDto);

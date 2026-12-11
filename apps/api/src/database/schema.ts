@@ -116,9 +116,7 @@ export const reviews = pgTable(
     noteId: uuid('note_id')
       .notNull()
       .references(() => notes.id, { onDelete: 'cascade' }),
-    adminId: uuid('admin_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'set null' }),
+    adminId: uuid('admin_id').references(() => users.id, { onDelete: 'set null' }),
     decision: reviewDecisionEnum('decision').notNull(),
     message: text('message').notNull().default(''),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

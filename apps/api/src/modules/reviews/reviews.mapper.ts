@@ -3,7 +3,7 @@ import type { ReviewRow } from '../../database/schema';
 
 export interface ReviewViewRow {
   review: ReviewRow;
-  adminName: string;
+  adminName: string | null;
 }
 
 export function toReviewDto(row: ReviewViewRow): ReviewDto {
@@ -13,6 +13,6 @@ export function toReviewDto(row: ReviewViewRow): ReviewDto {
     decision: row.review.decision,
     message: row.review.message,
     createdAt: row.review.createdAt.toISOString(),
-    admin: { id: row.review.adminId, name: row.adminName },
+    admin: { id: row.review.adminId, name: row.adminName ?? 'Former admin' },
   };
 }

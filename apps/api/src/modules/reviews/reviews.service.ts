@@ -238,7 +238,7 @@ export class ReviewsService {
     const rows = await this.database.db
       .select({ review: reviews, adminName: users.name })
       .from(reviews)
-      .innerJoin(users, eq(users.id, reviews.adminId))
+      .leftJoin(users, eq(users.id, reviews.adminId))
       .where(and(...conditions))
       .orderBy(asc(reviews.createdAt), asc(reviews.id))
       .limit(query.limit + 1);
