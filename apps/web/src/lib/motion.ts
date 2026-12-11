@@ -206,7 +206,11 @@ export interface PulseOptions {
 /** A soft breathing pulse, for "in progress" chips and badges. */
 export function pulse(targets: MotionTargets, options: PulseOptions = {}) {
   const { reduced = false, scale = 1.06, duration = 0.9, repeat = -1 } = options;
-  if (reduced) return null;
+  const empty =
+    targets == null ||
+    (typeof NodeList !== 'undefined' && targets instanceof NodeList && targets.length === 0) ||
+    (Array.isArray(targets) && targets.length === 0);
+  if (reduced || empty) return null;
   return gsap.to(targets, {
     scale,
     opacity: 0.72,

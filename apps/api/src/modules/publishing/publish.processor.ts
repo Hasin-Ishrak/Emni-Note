@@ -42,6 +42,14 @@ const PROGRESS_DELAY_MS = 120;
 const MAX_ERROR_LENGTH = 4_000;
 const DEFAULT_JOB_TIMEOUT_MS = 120_000;
 
+/** Internal signal: the run was closed or claimed elsewhere, so the transaction must roll back. */
+class RunNotOpenError extends Error {
+  constructor() {
+    super('Publish run is no longer open');
+    this.name = 'RunNotOpenError';
+  }
+}
+
 /** Global worker concurrency. Each author still sends one note at a time (drip feed). */
 export const WORKER_CONCURRENCY = 3;
 /** BullMQ rate limiter: at most 5 jobs per second across all workers. */
@@ -153,9 +161,19 @@ export class PublishProcessor extends WorkerHost {
             .where(eq(publishJobs.id, runId))
             .limit(1)
         : [];
+      const [latestOpenRun] = await this.database.db
+        .select({ id: publishJobs.id })
+        .from(publishJobs)
+        .where(and(eq(publishJobs.noteId, noteId), isNull(publishJobs.finishedAt)))
+        .orderBy(desc(publishJobs.createdAt))
+        .limit(1);
       // The processor normally closed the run already. If the writer retried since,
-      // the note is QUEUED again under a new run: leave that run alone.
-      const mayFinalize = failedHandlerMayFinalize({ jobRunId: runId, run });
+      // the note is QUEUED again under a newer run: leave that run alone.
+      const mayFinalize = failedHandlerMayFinalize({
+        jobRunId: runId,
+        run,
+        latestOpenRunId: latestOpenRun?.id ?? null,
+      });
       if (mayFinalize && (note.status === 'QUEUED' || note.status === 'PUBLISHING')) {
         const finishedAt = new Date();
         await this.database.db
@@ -170,13 +188,15 @@ export class PublishProcessor extends WorkerHost {
               ? and(eq(publishJobs.id, runId), isNull(publishJobs.finishedAt))
               : and(eq(publishJobs.noteId, noteId), isNull(publishJobs.finishedAt)),
           );
-        await this.auditFailed(noteId, job.attemptsMade, this.describe(error), 'JOB_FAILED');
+        await this.sideEffect('audit', noteId, () =>
+          this.auditFailed(noteId, job.attemptsMade, this.describe(error), 'JOB_FAILED'),
+        );
       }
       // Always kick: a newer run of this note may be waiting for this job to leave.
       await this.afterRun(note.authorId);
     } catch (dbError) {
       this.logger.error(
-        { event: 'queue.job.failed', noteId, err: this.describe(dbError) },
+        { event: 'queue.job.failed', noteId, err: this.dbErrorDetails(dbError) },
         'Could not persist final publish failure',
       );
     }
@@ -206,57 +226,75 @@ export class PublishProcessor extends WorkerHost {
     attempt: number,
   ): Promise<PublishJobRow | null> {
     const now = new Date();
-    return this.database.db.transaction(async (tx) => {
-      const claimed = await tx
-        .update(notes)
-        .set({ status: 'PUBLISHING', queuePosition: null, updatedAt: now })
-        .where(and(eq(notes.id, note.id), inArray(notes.status, ['QUEUED', 'PUBLISHING'])))
-        .returning({ id: notes.id });
-      if (claimed.length === 0) return null;
+    try {
+      return await this.database.db.transaction(async (tx) => {
+        let run: PublishJobRow | undefined;
 
-      let run: PublishJobRow | undefined;
-      if (job.data?.runId) {
-        [run] = await tx.select().from(publishJobs).where(eq(publishJobs.id, job.data.runId)).limit(1);
-      }
-      if (!run) {
-        [run] = await tx
-          .select()
-          .from(publishJobs)
-          .where(and(eq(publishJobs.noteId, note.id), isNull(publishJobs.finishedAt)))
-          .orderBy(desc(publishJobs.createdAt))
-          .limit(1);
-      }
+        if (job.data?.runId) {
+          [run] = await tx
+            .select()
+            .from(publishJobs)
+            .where(eq(publishJobs.id, job.data.runId))
+            .limit(1);
+          // A finished run, or one that belongs to a different note, is a stale retry:
+          // do not reopen it and do not touch the note.
+          if (!run || run.noteId !== note.id || run.finishedAt !== null) return null;
+        }
 
-      if (run) {
-        const [updated] = await tx
-          .update(publishJobs)
-          .set({
+        const claimed = await tx
+          .update(notes)
+          .set({ status: 'PUBLISHING', queuePosition: null, updatedAt: now })
+          .where(and(eq(notes.id, note.id), inArray(notes.status, ['QUEUED', 'PUBLISHING'])))
+          .returning({ id: notes.id });
+        if (claimed.length === 0) return null;
+
+        if (!run) {
+          // Older jobs carry no run id: use the newest run that is still open, never
+          // a completed one (setting finishedAt back to null would resurrect it).
+          [run] = await tx
+            .select()
+            .from(publishJobs)
+            .where(and(eq(publishJobs.noteId, note.id), isNull(publishJobs.finishedAt)))
+            .orderBy(desc(publishJobs.createdAt))
+            .limit(1);
+        }
+
+        if (run) {
+          const [updated] = await tx
+            .update(publishJobs)
+            .set({
+              status: 'ACTIVE',
+              attempts: attempt,
+              startedAt: run.startedAt ?? now,
+              dispatchedAt: run.dispatchedAt ?? now,
+              updatedAt: now,
+            })
+            .where(and(eq(publishJobs.id, run.id), isNull(publishJobs.finishedAt)))
+            .returning();
+          if (!updated) throw new RunNotOpenError();
+          return updated;
+        }
+
+        const [created] = await tx
+          .insert(publishJobs)
+          .values({
+            noteId: note.id,
+            bullJobId: String(job.id ?? note.id),
             status: 'ACTIVE',
             attempts: attempt,
-            startedAt: run.startedAt ?? now,
-            dispatchedAt: run.dispatchedAt ?? now,
-            finishedAt: null,
+            dispatchedAt: now,
+            startedAt: now,
             updatedAt: now,
           })
-          .where(eq(publishJobs.id, run.id))
           .returning();
-        return updated ?? run;
-      }
-
-      const [created] = await tx
-        .insert(publishJobs)
-        .values({
-          noteId: note.id,
-          bullJobId: String(job.id ?? note.id),
-          status: 'ACTIVE',
-          attempts: attempt,
-          dispatchedAt: now,
-          startedAt: now,
-          updatedAt: now,
-        })
-        .returning();
-      return created!;
-    });
+        if (!created) throw new RunNotOpenError();
+        return created;
+      });
+    } catch (error) {
+      // The note claim rolled back with the transaction; treat it as "left the queue".
+      if (error instanceof RunNotOpenError) return null;
+      throw error;
+    }
   }
 
   private async stage(
@@ -308,8 +346,8 @@ export class PublishProcessor extends WorkerHost {
       attachmentName: null,
     });
 
-    await this.database.db.transaction(async (tx) => {
-      await tx
+    const saved = await this.database.db.transaction(async (tx) => {
+      const updatedNotes = await tx
         .update(notes)
         .set({
           status,
@@ -318,7 +356,8 @@ export class PublishProcessor extends WorkerHost {
           lastErrorCode: null,
           updatedAt: finishedAt,
         })
-        .where(eq(notes.id, note.id));
+        .where(and(eq(notes.id, note.id), inArray(notes.status, ['QUEUED', 'PUBLISHING'])))
+        .returning({ id: notes.id });
 
       await tx
         .update(publishJobs)
@@ -333,10 +372,29 @@ export class PublishProcessor extends WorkerHost {
           updatedAt: finishedAt,
         })
         .where(eq(publishJobs.id, run.id));
+
+      return updatedNotes.length > 0;
     });
 
-    await job.updateProgress(100);
-    await this.cache.invalidate(note.id, note.authorId);
+    if (!saved) {
+      this.logger.info(
+        {
+          event: 'queue.job.completed',
+          noteId: note.id,
+          jobId: job.id,
+          runId: run.id,
+          status,
+          skipped: true,
+        },
+        'Publish job completed but the note moved on; leaving its newer state untouched',
+      );
+      return status;
+    }
+
+    // The publish is committed. Every later side effect is optional and must never
+    // bubble into process(), where it would trigger markFailed and overwrite success.
+    await this.sideEffect('progress', note.id, () => job.updateProgress(100));
+    await this.sideEffect('cache', note.id, () => this.cache.invalidate(note.id, note.authorId));
 
     const payload: NoteProgressEvent = {
       noteId: note.id,
@@ -346,32 +404,36 @@ export class PublishProcessor extends WorkerHost {
       batchId: run.batchId,
       at: finishedAt.toISOString(),
     };
-    await this.events.publishToAuthor(note.authorId, {
-      event: SSE_EVENTS.notePublished,
-      payload: { ...payload },
-    });
+    await this.sideEffect('sse', note.id, () =>
+      this.events.publishToAuthor(note.authorId, {
+        event: SSE_EVENTS.notePublished,
+        payload: { ...payload },
+      }),
+    );
 
-    await this.audit.recordSystem({
-      action: autoApprove ? 'note.auto_approved' : 'note.published',
-      outcome: 'SUCCESS',
-      severity: 'INFO',
-      messageCode: autoApprove ? 'NOTE_AUTO_APPROVED' : 'NOTE_PUBLISHED',
-      message: autoApprove
-        ? author?.trusted
-          ? 'Note went live without review because its writer is trusted.'
-          : 'Note went live without review because its writer moderates.'
-        : 'Note sent and waiting for review.',
-      entityType: 'note',
-      entityId: note.id,
-      metadata: {
-        status,
-        jobId: job.id ?? note.id,
-        runId: run.id,
-        batchId: run.batchId,
-        authorRole: author?.role ?? null,
-        authorTrusted: author?.trusted ?? false,
-      },
-    });
+    await this.sideEffect('audit', note.id, () =>
+      this.audit.recordSystem({
+        action: autoApprove ? 'note.auto_approved' : 'note.published',
+        outcome: 'SUCCESS',
+        severity: 'INFO',
+        messageCode: autoApprove ? 'NOTE_AUTO_APPROVED' : 'NOTE_PUBLISHED',
+        message: autoApprove
+          ? author?.trusted
+            ? 'Note went live without review because its writer is trusted.'
+            : 'Note went live without review because its writer moderates.'
+          : 'Note sent and waiting for review.',
+        entityType: 'note',
+        entityId: note.id,
+        metadata: {
+          status,
+          jobId: job.id ?? note.id,
+          runId: run.id,
+          batchId: run.batchId,
+          authorRole: author?.role ?? null,
+          authorTrusted: author?.trusted ?? false,
+        },
+      }),
+    );
 
     return status;
   }
@@ -429,6 +491,8 @@ export class PublishProcessor extends WorkerHost {
           })
           .where(eq(publishJobs.id, run.id));
 
+        // Never reopen or fail a note that was published, reviewed, or requeued since
+        // this run started. In particular, do not clobber a newer retry of the note.
         await tx
           .update(notes)
           .set(
@@ -436,13 +500,36 @@ export class PublishProcessor extends WorkerHost {
               ? { status: 'FAILED', queuePosition: null, lastErrorCode: failure.code, updatedAt: finishedAt }
               : { lastErrorCode: failure.code },
           )
-          .where(eq(notes.id, note.id));
+          .where(and(eq(notes.id, note.id), inArray(notes.status, ['QUEUED', 'PUBLISHING'])));
       });
     } catch (dbError) {
       this.logger.error(
-        { event: 'queue.job.failed', noteId: note.id, err: this.describe(dbError) },
-        'Could not persist publish failure',
+        {
+          event: 'queue.job.failed',
+          noteId: note.id,
+          jobId: job.id,
+          runId: run.id,
+          attempt,
+          err: this.dbErrorDetails(dbError),
+        },
+        'Could not persist publish failure in the main transaction; falling back to the run row',
       );
+      // The publish error is still the error we must surface. Persist the failed
+      // attempt separately so the run does not stay ACTIVE forever.
+      try {
+        await this.persistFailedRunFallback(run, note, attempt, failure, final, lastError, finishedAt, log);
+      } catch (fallbackError) {
+        this.logger.error(
+          {
+            event: 'queue.job.failed',
+            noteId: note.id,
+            runId: run.id,
+            attempt,
+            err: this.dbErrorDetails(fallbackError),
+          },
+          'Could not persist the failed publish attempt even with the fallback',
+        );
+      }
     }
 
     const definition = errorCatalogue[failure.code];
@@ -462,12 +549,77 @@ export class PublishProcessor extends WorkerHost {
       ...(final ? {} : { retryInMs: retryDelayMs(attempt, JOB_BACKOFF_MS) }),
       at: finishedAt.toISOString(),
     };
-    await this.events.publishToAuthor(note.authorId, {
-      event: final ? SSE_EVENTS.noteFailed : SSE_EVENTS.noteRetrying,
-      payload: { ...payload },
-    });
+    // Side effects must not replace the original publish error that process() rethrows.
+    await this.sideEffect('sse', note.id, () =>
+      this.events.publishToAuthor(note.authorId, {
+        event: final ? SSE_EVENTS.noteFailed : SSE_EVENTS.noteRetrying,
+        payload: { ...payload },
+      }),
+    );
 
-    if (final) await this.auditFailed(note.id, attempt, lastError, failure.code, failure.attachment?.name);
+    if (final) {
+      await this.sideEffect('audit', note.id, () =>
+        this.auditFailed(note.id, attempt, lastError, failure.code, failure.attachment?.name),
+      );
+    }
+  }
+
+  /**
+   * Last-resort persistence for a failed run when the main transaction could not commit.
+   * Tries the run id first, then the newest open run of the note. Always writes the
+   * failed attempt into `attempt_log` so the history survives.
+   */
+  private async persistFailedRunFallback(
+    run: PublishJobRow,
+    note: NoteRow,
+    attempt: number,
+    failure: PublishFailure,
+    final: boolean,
+    lastError: string,
+    finishedAt: Date,
+    log: PublishAttemptLogEntry[],
+  ): Promise<void> {
+    const values = {
+      status: final ? ('FAILED' as const) : ('PENDING' as const),
+      attempts: attempt,
+      lastError,
+      errorCode: failure.code,
+      attachmentName: failure.attachment?.name ?? null,
+      attemptLog: log,
+      finishedAt: final ? finishedAt : null,
+      updatedAt: finishedAt,
+    };
+
+    const [byId] = await this.database.db
+      .update(publishJobs)
+      .set(values)
+      .where(eq(publishJobs.id, run.id))
+      .returning({ id: publishJobs.id });
+    if (byId) return;
+
+    const [byOpenRun] = await this.database.db
+      .update(publishJobs)
+      .set(values)
+      .where(and(eq(publishJobs.noteId, note.id), isNull(publishJobs.finishedAt)))
+      .returning({ id: publishJobs.id });
+    if (!byOpenRun) {
+      this.logger.warn(
+        { event: 'queue.job.failed', noteId: note.id, runId: run.id, attempt },
+        'No publish run row was available to record the failed attempt',
+      );
+    }
+  }
+
+  /** Runs an optional post-commit effect without letting it fail the committed work. */
+  private async sideEffect(kind: string, noteId: string, work: () => Promise<unknown>): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      this.logger.warn(
+        { event: 'queue.job.side_effect_failed', noteId, sideEffect: kind, err: this.describe(error) },
+        'Publish side effect failed after the note state was saved',
+      );
+    }
   }
 
   /** Run finished (sent or finally failed): hand over the author's next note. */
@@ -510,5 +662,18 @@ export class PublishProcessor extends WorkerHost {
 
   private describe(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
+  }
+
+  /** Includes Postgres diagnostics (code/detail/constraint) that `message` alone hides. */
+  private dbErrorDetails(error: unknown): Record<string, unknown> {
+    if (!(error instanceof Error)) return { message: String(error) };
+    const databaseError = error as Error & { code?: string; detail?: string; constraint?: string };
+    return {
+      message: databaseError.message,
+      code: databaseError.code,
+      detail: databaseError.detail,
+      constraint: databaseError.constraint,
+      stack: databaseError.stack,
+    };
   }
 }

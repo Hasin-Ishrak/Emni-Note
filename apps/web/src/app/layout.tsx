@@ -48,6 +48,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html
       lang="en"
       suppressHydrationWarning
+      data-scroll-behavior="smooth"
       className={`${newsreader.variable} ${instrument.variable}`}
     >
       <body className="min-h-dvh bg-background font-sans text-foreground antialiased">

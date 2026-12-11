@@ -4,6 +4,9 @@
  *   pnpm db:up && pnpm db:migrate && pnpm --filter @emni/api dev
  *   pnpm test:smoke
  *
+ * The API defaults to http://localhost:4000/api/v1 (override with SMOKE_API_URL);
+ * the companion web app runs at http://localhost:3100 (port 3000 is another app).
+ *
  * Registers a throwaway author so the demo queue and audit history are untouched,
  * then exercises auth, derived timezones, password change (other sessions refused at
  * once), CRUD, HTML sanitisation, the unlimited queue with single item moves, post-all

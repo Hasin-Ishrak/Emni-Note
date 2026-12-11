@@ -14,8 +14,8 @@ import type { NoteProgressEvent, QueueBatchDto } from '@emni/shared';
 import { errorHint, errorMessage, getQueueBatch, isAbortError, retryNote } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { canWriteRole } from '@/lib/labels';
+import { queueKeys } from '@/lib/query-keys';
 import {
-  queueKeys,
   useAuthorEvents,
   type AuthorEvent,
   type AuthorEventPayload,
@@ -129,8 +129,14 @@ export function SendDeskProvider({ children }: { children: ReactNode }) {
     },
     onSettled: () => {
       setRetryingId(null);
-      void queryClient.invalidateQueries({ queryKey: queueKeys.all });
-      void queryClient.invalidateQueries({ queryKey: ['notes'] });
+      // The stream emits note.* events for the retry; keep the snapshot and notes
+      // in sync without cancelling in-flight list fetches.
+      void queryClient
+        .invalidateQueries({ queryKey: queueKeys.snapshot }, { cancelRefetch: false })
+        .catch(() => undefined);
+      void queryClient
+        .invalidateQueries({ queryKey: ['notes'] }, { cancelRefetch: false })
+        .catch(() => undefined);
     },
   });
 

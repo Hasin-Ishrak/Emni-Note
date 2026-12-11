@@ -5,14 +5,20 @@
 
 /**
  * The `failed` handler may close the run named by the job only while that run is still
- * open. A job without a run id (older builds) falls back to the note's open runs.
+ * open and is still the note's newest open run. A job without a run id (older builds)
+ * may finalize only when the note has no open run at all, so an old job can never
+ * close a retry that was queued after it failed.
  */
 export function failedHandlerMayFinalize(input: {
   jobRunId: string | undefined;
   run: { finishedAt: Date | null } | null | undefined;
+  /** Newest run of this note that is still open, when it could be loaded. */
+  latestOpenRunId?: string | null;
 }): boolean {
-  if (!input.jobRunId) return true;
-  return Boolean(input.run) && input.run!.finishedAt === null;
+  if (!input.jobRunId) return !input.latestOpenRunId;
+  if (!input.run || input.run.finishedAt !== null) return false;
+  if (input.latestOpenRunId && input.latestOpenRunId !== input.jobRunId) return false;
+  return true;
 }
 
 /**

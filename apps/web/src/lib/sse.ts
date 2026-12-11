@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import type {
   NoteProgressEvent,
   NoteVisibilityEvent,
@@ -11,16 +11,9 @@ import type {
   ReviewEvent,
 } from '@emni/shared';
 import { API_BASE } from './api';
+import { queueKeys } from './query-keys';
 
 export type SseConnection = 'connecting' | 'open' | 'reconnecting' | 'closed';
-
-/** Query keys the stream keeps fresh. Everything queue related lives under `['queue']`. */
-export const queueKeys = {
-  all: ['queue'] as const,
-  page: ['queue', 'page'] as const,
-  snapshot: ['queue', 'snapshot'] as const,
-  batch: ['queue', 'batch'] as const,
-};
 
 export const AUTHOR_EVENT_NAMES = [
   'snapshot',
@@ -135,6 +128,7 @@ export function useAuthorEvents(
   const timerRef = useRef<number | null>(null);
   const sourceRef = useRef<EventSource | null>(null);
   const mountedRef = useRef(true);
+  const queueRefreshTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -160,9 +154,31 @@ export function useAuthorEvents(
       }
     };
 
-    const refreshQueueLists = () => {
-      void queryClient.invalidateQueries({ queryKey: queueKeys.page });
-      void queryClient.invalidateQueries({ queryKey: queueKeys.snapshot });
+    const invalidate = (queryKey: QueryKey) => {
+      queryClient
+        .invalidateQueries({ queryKey }, { cancelRefetch: false })
+        .catch(() => undefined);
+    };
+
+    // One burst of SSE events publishes several keys at once. Collect them in a
+    // set and flush once after a short pause so the page only refetches a single
+    // time and an in-flight request is never aborted mid-flight.
+    const pendingKeys = new Map<string, QueryKey>();
+
+    const refreshQueueLists = (...keys: QueryKey[]) => {
+      const targets = keys.length > 0 ? keys : [queueKeys.page, queueKeys.snapshot];
+      for (const key of targets) {
+        pendingKeys.set(JSON.stringify(key), key);
+      }
+      if (queueRefreshTimerRef.current !== null) {
+        window.clearTimeout(queueRefreshTimerRef.current);
+      }
+      queueRefreshTimerRef.current = window.setTimeout(() => {
+        queueRefreshTimerRef.current = null;
+        const queued = [...pendingKeys.values()];
+        pendingKeys.clear();
+        for (const key of queued) invalidate(key);
+      }, 150);
     };
 
     const handle = (name: AuthorEventName, data: unknown) => {
@@ -177,14 +193,15 @@ export function useAuthorEvents(
           if (data.batch !== undefined) {
             queryClient.setQueryData<QueueBatchDto | null>(queueKeys.batch, data.batch);
           }
-          void queryClient.invalidateQueries({ queryKey: queueKeys.page });
+          // The snapshot was just written above; only the page list needs a refetch.
+          refreshQueueLists(queueKeys.page);
           emit({ name, data });
           return;
         }
         case 'queue.batch': {
           if (!isQueueBatch(data)) return;
           queryClient.setQueryData<QueueBatchDto | null>(queueKeys.batch, data);
-          refreshQueueLists();
+          refreshQueueLists(queueKeys.page, queueKeys.snapshot);
           emit({ name, data });
           return;
         }
@@ -195,25 +212,27 @@ export function useAuthorEvents(
           if (!isNoteProgress(data)) return;
           setProgress((current) => ({ ...current, [data.noteId]: data }));
           if (name !== 'note.publishing') {
-            refreshQueueLists();
-            void queryClient.invalidateQueries({ queryKey: queueKeys.batch });
-            void queryClient.invalidateQueries({ queryKey: ['notes'] });
+            refreshQueueLists(queueKeys.page, queueKeys.snapshot, queueKeys.batch, ['notes']);
           }
           emit({ name, data });
           return;
         }
         case 'note.reviewed': {
           if (!hasNoteId(data)) return;
-          void queryClient.invalidateQueries({ queryKey: ['reviews'] });
-          void queryClient.invalidateQueries({ queryKey: ['notes'] });
-          void queryClient.invalidateQueries({ queryKey: queueKeys.batch });
+          refreshQueueLists(
+            queueKeys.page,
+            queueKeys.snapshot,
+            queueKeys.batch,
+            ['notes'],
+            ['reviews'],
+          );
           emit({ name, data: data as ReviewEvent });
           return;
         }
         case 'note.hidden':
         case 'note.unhidden': {
           if (!hasNoteId(data)) return;
-          void queryClient.invalidateQueries({ queryKey: ['notes'] });
+          refreshQueueLists(['notes']);
           emit({ name, data: data as NoteVisibilityEvent });
           return;
         }
@@ -261,6 +280,10 @@ export function useAuthorEvents(
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
         timerRef.current = null;
+      }
+      if (queueRefreshTimerRef.current !== null) {
+        window.clearTimeout(queueRefreshTimerRef.current);
+        queueRefreshTimerRef.current = null;
       }
     };
   }, [enabled, queryClient]);

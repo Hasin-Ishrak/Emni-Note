@@ -3,12 +3,36 @@ import { failedHandlerMayFinalize, liveJobBelongsToOtherRun } from './publish.ru
 
 describe('failedHandlerMayFinalize', () => {
   it('acts only on the open run named by the job', () => {
-    expect(failedHandlerMayFinalize({ jobRunId: 'r1', run: { finishedAt: null } })).toBe(true);
+    expect(
+      failedHandlerMayFinalize({ jobRunId: 'r1', run: { finishedAt: null }, latestOpenRunId: 'r1' }),
+    ).toBe(true);
     expect(failedHandlerMayFinalize({ jobRunId: 'r1', run: { finishedAt: new Date() } })).toBe(false);
     expect(failedHandlerMayFinalize({ jobRunId: 'r1', run: undefined })).toBe(false);
   });
 
-  it('keeps the old behaviour for jobs without a run id', () => {
+  it('refuses to let an old failed job close a newer retry', () => {
+    expect(
+      failedHandlerMayFinalize({ jobRunId: 'old-run', run: { finishedAt: null }, latestOpenRunId: 'new-run' }),
+    ).toBe(false);
+  });
+
+  it('allows the current run even while another old run is still open', () => {
+    expect(
+      failedHandlerMayFinalize({ jobRunId: 'new-run', run: { finishedAt: null }, latestOpenRunId: 'new-run' }),
+    ).toBe(true);
+  });
+
+  it('keeps jobs without a run id safe', () => {
+    // No open run to protect: the legacy job may close the note.
+    expect(failedHandlerMayFinalize({ jobRunId: undefined, run: undefined, latestOpenRunId: null })).toBe(true);
+    // A retry opened a run after this legacy job was queued: leave it alone.
+    expect(
+      failedHandlerMayFinalize({ jobRunId: undefined, run: undefined, latestOpenRunId: 'new-run' }),
+    ).toBe(false);
+  });
+
+  it('stays backward compatible when the latest open run was not looked up', () => {
+    expect(failedHandlerMayFinalize({ jobRunId: 'r1', run: { finishedAt: null } })).toBe(true);
     expect(failedHandlerMayFinalize({ jobRunId: undefined, run: undefined })).toBe(true);
   });
 });

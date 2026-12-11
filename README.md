@@ -33,10 +33,10 @@ pnpm db:migrate
 pnpm db:seed
 
 # 5. run both apps
-pnpm dev                    # web :3000, api :4000
+pnpm dev                    # web :3100, api :4000
 ```
 
-Open http://localhost:3000. The API lives at http://localhost:4000/api/v1, readiness at `/api/v1/health/ready`.
+Open http://localhost:3100. The API lives at http://localhost:4000/api/v1, readiness at `/api/v1/health/ready`.
 
 ### Demo accounts
 
@@ -60,9 +60,15 @@ addresses if they still exist.
 | Postgres | `5433` | a local PostgreSQL 19 already owns 5432 |
 | Redis | `6380` | another project already owns 6379 |
 | API | `4000` | |
-| Web | `3000` | |
+| Web | `3100` | port 3000 is owned by another app on this machine (`D:\demo\Carry Me`) |
 
-Change `DATABASE_URL` / `REDIS_URL` in `.env` if you free the default ports.
+The web app deliberately avoids port `3000`: Emni must never bind or reuse the unrelated app that
+already holds it. Override the test targets with `PLAYWRIGHT_BASE_URL` / `SMOKE_API_URL`, or change
+`DATABASE_URL` / `REDIS_URL` in `.env` if you free the default database ports.
+
+Only **one** Emni API may consume the publishing queue (`emni:notes-publish`) against a given Redis.
+Do not run a second API side by side: two consumers split the queue and race the same jobs. The API
+also refuses to start when the bundled migration journal does not match the database.
 
 ## Run it in VS Code
 
@@ -86,7 +92,7 @@ pnpm db:seed
 pnpm dev
 ```
 
-5. Open **http://localhost:3000**. The API is on **http://localhost:4000/api/v1**, readiness on
+5. Open **http://localhost:3100**. The API is on **http://localhost:4000/api/v1**, readiness on
    `/api/v1/health/ready`. `Ctrl+C` stops both watchers; `pnpm db:down` stops the containers.
 
 Useful variations:
@@ -99,7 +105,7 @@ Useful variations:
 | Reset demo credentials (and re-seed notes if empty) | `pnpm db:seed` |
 | Unit tests | `pnpm test` |
 | API integration suite (API must be running) | `pnpm test:smoke` |
-| Browser e2e (API + web must be running) | `pnpm test:e2e` |
+| Browser e2e (starts its own API + web on 4000/3100) | `pnpm test:e2e` |
 | Fresh database (destroys data) | `docker compose down -v; pnpm db:up; pnpm db:migrate; pnpm db:seed` |
 
 Recommended VS Code extensions: **ESLint**, **Prettier**, **Tailwind CSS IntelliSense**.
@@ -108,8 +114,8 @@ Notes:
 
 - `.env` is gitignored and already contains the local database password and JWT secrets. Never commit it.
 - Turbo builds `packages/shared` before the API and web start, so there is no separate build step.
-- If `pnpm dev` reports `EADDRINUSE`, another dev server is already running on 3000 or 4000; stop it or
-  use the single-app commands above.
+- If `pnpm dev` reports `EADDRINUSE`, another dev server is already running on 3100 or 4000; stop it or
+  use the single-app commands above. Port 3000 belongs to another app and is intentionally unused.
 - Compose deliberately publishes Postgres on **5433** and Redis on **6380** because 5432/6379 are used
   by other projects on this machine.
 
@@ -128,6 +134,10 @@ Notes:
 `pnpm test:smoke` registers a throwaway author, runs the full lifecycle against the live API, and
 deletes the author at the end, so the demo data is never touched. It expects `pnpm dev` (or a
 production API) to be running.
+
+`pnpm test:e2e` starts its own API and web servers on `4000`/`3100` with `reuseExistingServer: false`,
+so stop `pnpm dev` first. It fails loudly if a port is held by something else rather than reusing an
+unrelated app. Override the targets with `SMOKE_API_URL` and `PLAYWRIGHT_BASE_URL`.
 
 ## Scripts
 

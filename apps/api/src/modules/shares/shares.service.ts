@@ -36,10 +36,10 @@ export class SharesService {
 
     const shareCount = await this.countShares(noteId);
     const webOrigin =
-      (this.config.get<string>('WEB_ORIGIN') ?? 'http://localhost:3000')
+      (this.config.get<string>('WEB_ORIGIN') ?? 'http://localhost:3100')
         .split(',')[0]
         ?.trim()
-        .replace(/\/+$/, '') || 'http://localhost:3000';
+        .replace(/\/+$/, '') || 'http://localhost:3100';
 
     await this.audit.record({
       actor: viewer ?? null,

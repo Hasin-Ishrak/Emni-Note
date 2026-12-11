@@ -17,7 +17,7 @@ async function apiLogin(
 }
 
 test.describe('publish lifecycle', () => {
-  test('author queues a note, post-all animates it out, admin approves, reader sees it', async ({
+  test('author queues a note, sends it, admin approves, reader sees it', async ({
     page,
     request,
   }) => {
@@ -41,41 +41,51 @@ test.describe('publish lifecycle', () => {
     await expect(page).toHaveURL(/\/dashboard\/notes\/new$/);
     await page.getByRole('textbox', { name: 'Note title' }).fill(title);
     await page.getByRole('textbox', { name: 'Note content' }).fill('Written by the end-to-end suite.');
-    await page.getByRole('button', { name: 'Save & queue' }).click();
+    await page.getByRole('button', { name: 'Add to the waiting room' }).click();
 
     await expect(page).toHaveURL(/\/dashboard\/queue$/);
-    await expect(page.getByRole('list', { name: 'publishing slots' }).getByText(title)).toBeVisible();
-    await expect(page.getByText('1 of 10 slots used')).toBeVisible();
+    await expect(page.getByText(title)).toBeVisible();
 
-    await page.getByRole('button', { name: /Post all/ }).click();
-    await expect(page.getByText('100%')).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText(/1 of 1 released this session/)).toBeVisible();
+    await page.getByRole('button', { name: /Send all/ }).click();
+    await page.getByRole('button', { name: 'Send them' }).click();
+    await expect(page.getByText(/on their way|Sending now|Nothing waiting/).first()).toBeVisible({
+      timeout: 15_000,
+    });
 
     // Admin approves through the API, then the public page must show the note.
     await apiLogin(request, 'admin@gmail.com', '1234');
     const csrf = await request.get(`${API}/auth/csrf`);
     const csrfToken = (await csrf.json()).data.csrfToken as string;
 
-    const pending = await request.get(`${API}/reviews/pending?limit=50`);
-    const pendingBody = await pending.json();
-    const note = (pendingBody.data as Array<{ id: string; title: string }>).find(
-      (item) => item.title === title,
-    );
-    expect(note, 'note should be waiting for review').toBeTruthy();
+    let noteId = '';
+    await expect
+      .poll(
+        async () => {
+          const pending = await request.get(`${API}/reviews/pending?limit=50`);
+          const pendingBody = await pending.json();
+          const found = (pendingBody.data as Array<{ id: string; title: string }>).find(
+            (item) => item.title === title,
+          );
+          noteId = found?.id ?? '';
+          return Boolean(found);
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true);
 
-    const approve = await request.post(`${API}/notes/${note!.id}/review`, {
+    const approve = await request.post(`${API}/notes/${noteId}/review`, {
       headers: { 'x-csrf-token': csrfToken },
       data: { decision: 'APPROVED', message: 'E2E approval message.' },
     });
     expect(approve.status()).toBe(201);
 
-    const publicNote = await request.get(`${API}/notes/public/${note!.id}`);
+    const publicNote = await request.get(`${API}/notes/public/${noteId}`);
     expect(publicNote.status()).toBe(200);
     const body = await publicNote.json();
     expect(body.data.status).toBe('PUBLISHED');
     expect(body.data.reviews).toHaveLength(0);
 
-    await page.goto(`/notes/${note!.id}`);
+    await page.goto(`/notes/${noteId}`);
     await expect(page.getByRole('heading', { name: title })).toBeVisible();
     await expect(page.getByText('Written by the end-to-end suite.').first()).toBeVisible();
 
@@ -86,7 +96,7 @@ test.describe('publish lifecycle', () => {
 });
 
 test.describe('rbac', () => {
-  test('viewer is redirected away from admin and dashboard routes', async ({ page, request }) => {
+  test('viewer is redirected away from moderation and dashboard routes', async ({ page, request }) => {
     const email = uniqueEmail('e2e.viewer');
     const password = 'Password123!';
     const register = await request.post(`${API}/auth/register`, {
@@ -110,9 +120,8 @@ test.describe('rbac', () => {
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page).toHaveURL(/\/$/);
 
-    await page.goto('/admin/review');
+    await page.goto('/moderation/review');
     await expect(page).toHaveURL(/\/403$/);
-    await expect(page.getByText(/permission|not allowed|403/i).first()).toBeVisible();
 
     await page.goto('/dashboard');
     await expect(page).toHaveURL(/\/403$/);

@@ -1,9 +1,11 @@
 /**
  * Measures the publish pipeline for one note.
  *
- *   pnpm test:queue-timing
+ *   pnpm test:queue
  *
- * Requires the API to be running. Registers a throwaway author, queues one note,
+ * Requires the API to be running (default http://localhost:4000/api/v1; override
+ * with SMOKE_API_URL). Web is on http://localhost:3100 but is not needed here.
+ * Registers a throwaway author, queues one note,
  * records the time from "post all" to the terminal PENDING_REVIEW state, then
  * deletes the author (cascade cleanup). Prints enqueue time, worker time, and
  * the server's own `queue.job.completed durationMs` hint.

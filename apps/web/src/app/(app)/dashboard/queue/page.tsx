@@ -31,7 +31,8 @@ import {
   moveQueueItem,
   postAllQueue,
 } from '@/lib/api';
-import { queueKeys, type SseConnection } from '@/lib/sse';
+import { queueKeys } from '@/lib/query-keys';
+import type { SseConnection } from '@/lib/sse';
 import { pluralize } from '@/lib/format';
 import { categoryLabel } from '@/lib/labels';
 import { cn } from '@/lib/utils';
@@ -191,8 +192,14 @@ function WaitingRoomTable({
   });
 
   const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: queueKeys.all });
-    void queryClient.invalidateQueries({ queryKey: ['notes'] });
+    // Mutations emit SSE events that refresh the page list. Only the snapshot
+    // and notes need an explicit nudge here; never cancel in-flight fetches.
+    void queryClient
+      .invalidateQueries({ queryKey: queueKeys.snapshot }, { cancelRefetch: false })
+      .catch(() => undefined);
+    void queryClient
+      .invalidateQueries({ queryKey: ['notes'] }, { cancelRefetch: false })
+      .catch(() => undefined);
   };
 
   const moveMutation = useMutation({
@@ -418,8 +425,14 @@ function WaitingRoom() {
       toast.error(errorMessage(error), { description: errorHint(error) });
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: queueKeys.all });
-      void queryClient.invalidateQueries({ queryKey: ['notes'] });
+      // Sending emits queue.* SSE events that refresh the page list; the
+      // snapshot and notes just need a non-cancelling nudge.
+      void queryClient
+        .invalidateQueries({ queryKey: queueKeys.snapshot }, { cancelRefetch: false })
+        .catch(() => undefined);
+      void queryClient
+        .invalidateQueries({ queryKey: ['notes'] }, { cancelRefetch: false })
+        .catch(() => undefined);
     },
   });
 
