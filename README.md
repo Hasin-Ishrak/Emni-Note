@@ -1,6 +1,6 @@
 <div align="center">
 
-# ✒️ Emni Blog
+# ✒️ Emni Note
 
 **A quiet desk for daily notes and long reads.**
 Write slowly, line your notes up in a waiting room, and let them go out one by one, with care.
