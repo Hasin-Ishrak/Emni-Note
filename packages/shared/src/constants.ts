@@ -31,6 +31,8 @@ export const SSE_EVENTS = {
   ready: 'ready',
   /** Author channel: the account was banned or unbanned. Payload: `AccountStatusEvent`. */
   accountStatus: 'account.status',
+  /** Author channel: a moderator opened (or let go of) one of the writer's notes. Payload: `NoteReviewClaimEvent`. */
+  noteReviewClaim: 'note.review_claim',
 } as const;
 
 /** Most images one note may carry. */

@@ -409,6 +409,12 @@ export interface DailyCountDto {
   count: number;
 }
 
+/** SSE `note.review_claim` on the writer's channel. `reviewStartedAt` is null once the claim is released. */
+export interface NoteReviewClaimEvent {
+  noteId: string;
+  reviewStartedAt: string | null;
+}
+
 /** `POST /moderation/notes/:id/claim`. */
 export interface ReviewClaimDto {
   noteId: string;
