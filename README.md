@@ -61,16 +61,16 @@ Built by **Hasin Ishrak**
 
 |     | Feature               | What it means                                                                                                                                |
 | :-: | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| 📝  | **One step composer** | Write, add images if you like, press **Post**. It goes straight to a moderator. Drafts save themselves as you type.                          |
+| 📝  | **One step composer** | Write, add images if you like, press **Post** to add the note to the waiting room. **Send all** starts sending. Only complete drafts save themselves. |
 | 👁️  | **True preview**      | The preview uses the same component as the published page: title, meta, text and gallery, plus the feed card.                                |
-| 🖼️  | **Images**            | Up to 3 per note. Pick more and a picker asks which 3 to keep; the rest are let go. They show in the preview at once and upload on **Post**. |
+| 🖼️  | **Images**            | Up to 3 per note. Pick more and a picker asks which 3 to keep; the rest are let go. They show in the preview at once and upload on **Post**. Moderators see them in the review sheet. |
 | 🔒  | **Edit locks**        | Drafts and unsent notes are editable. Waiting for review: editable until a moderator opens it. After that: read or delete only.              |
 | 🚫  | **Bans**              | Moderators ban a writer or reader, with or without a message. A banned account can read, but not write, comment, like or share.              |
 | 📊  | **Dashboard**         | Calm and short: 4 stat cards, a 14 day activity chart, trust and recent notes, plus a Moderation and a System card by role.                  |
-| ⏳  | **Waiting room**      | Half written notes wait under **Unfinished notes**. Lined up notes can be reordered and sent one by one with **Send all**.                   |
+| ⏳  | **Waiting room**      | Notes added with **Post** wait here. Unfinished drafts stay on the dashboard under **Unfinished notes**. Lined up notes can be reordered and sent one by one with **Send all**. |
 | 🛰️  | **Send desk**         | A small floating panel animates the note being sent instead of a plain progress bar.                                                         |
 | 🔁  | **Clear failures**    | Every failed send shows a plain reason (for example "This image is larger than 5 MB") and can be retried.                                    |
-| 🛡️  | **Moderation desk**   | Moderators and admins approve or decline with an optional message, and hide or unhide live notes.                                            |
+| 🛡️  | **Moderation desk**   | Moderators and admins read the full note and its images, approve or decline with an optional message, and hide or unhide live notes.          |
 | 🌟  | **Trusted writers**   | After 3 approved notes a writer publishes without review. A decline or hide resets that.                                                     |
 | 🔔  | **Announcements**     | Every 10 minutes new posts are announced to everyone through a live bell.                                                                    |
 | 🕰️  | **Derived timezone**  | Worked out from city and country. No address means Asia/Dhaka.                                                                               |
@@ -137,7 +137,7 @@ Built by **Hasin Ishrak**
 | ---------------------------------------- | -------------------------------------------------------- |
 | **Docker Compose**                       | Postgres and Redis with health checks and named volumes. |
 | **Vitest**                               | Unit tests in every package.                             |
-| **Smoke script** (`scripts/smoke.mjs`)   | 190 checks against a live API.                           |
+| **Smoke script** (`scripts/smoke.mjs`)   | 191 checks against a live API.                           |
 | **Playwright**                           | Browser end to end tests.                                |
 | **ESLint**, **Prettier**, **TypeScript** | Lint, format, strict types.                              |
 
@@ -206,7 +206,7 @@ Every demo account uses the password **`1234`**.
 
 | Role         | Email                 | What to try                                                                          |
 | ------------ | --------------------- | ------------------------------------------------------------------------------------ |
-| ✍️ Author    | `user@gmail.com`      | Write a note, add images, press **Post**. Unfinished notes wait in the waiting room. |
+| ✍️ Author    | `user@gmail.com`      | Write a note, add images, press **Post** to add it to the waiting room, then **Send all**. Unfinished drafts stay on the dashboard. |
 | 🛡️ Moderator | `moderator@gmail.com` | Approve, decline, hide and unhide in the moderation desk.                            |
 | 👑 Admin     | `admin@gmail.com`     | Users table, trust toggle, audit log, plus everything a moderator can do.            |
 | 👀 Viewer    | `viewer@emni.dev`     | Read, comment, like and share.                                                       |
@@ -383,17 +383,17 @@ Only the single note endpoint is cached. Lists skip the cache because cursor pag
 
 ### Note lifecycle and edit locks
 
-**Composer flow.** There is no Save draft button. While the note is on the desk it saves itself a moment after typing stops, and again when the writer leaves the page; a note with no title yet is kept as "Untitled note". Those half written notes show up in the waiting room under **Unfinished notes** with **Continue writing**, and never go out on their own. **Post** is faded until there is a title (3 or more characters) and some words. Pressing it saves the text, uploads any picked photos, and calls `POST /notes/:id/post`, which gives the note its own run on the publish worker. Untrusted writers land in review, where a moderator approves it; trusted writers and moderators go live straight away. A note waiting for review that nobody has opened yet shows **Update post** instead.
+**Composer flow.** There is no Save draft button. A draft saves itself a moment after typing stops only once it has a real title (3 or more characters) and some words, and again when the writer leaves the page. Typing a title alone creates nothing. The address stays on the editor while a draft saves, so the title and words never clear. Half written notes stay on the dashboard under **Unfinished notes** with **Continue writing**, and never go out on their own. **Post** is faded until there is a title and some words. Pressing it saves the text, uploads any picked photos, and calls `POST /notes/:id/queue`, which adds the note to the waiting room; the note does not enter the publish worker yet. **Send all** in the waiting room calls `POST /queue/post-all`, which gives each lined up note its own run on the publish worker. Untrusted writers land in review, where a moderator reads the text and its images and approves it; trusted writers and moderators go live straight away. A note waiting for review that nobody has opened yet shows **Update post** instead.
 
 The server decides whether a writer may change a note and sends it on every note as `editable` and `lockReason`. The web app never guesses.
 
 ```mermaid
 stateDiagram-v2
-  [*] --> DRAFT: autosave while writing
-  DRAFT --> QUEUED: Post (sent at once) or add to waiting room
+  [*] --> DRAFT: autosave once title and words exist
+  DRAFT --> QUEUED: Post (adds to waiting room)
   FAILED --> QUEUED: retry
   QUEUED --> DRAFT: take out
-  QUEUED --> PUBLISHING: its turn
+  QUEUED --> PUBLISHING: Send all, its turn
   PUBLISHING --> PUBLISHED: trusted writer
   PUBLISHING --> PENDING_REVIEW: needs review
   PUBLISHING --> FAILED: did not send
@@ -594,9 +594,9 @@ Base URL: `/api/v1`. Tables use page pagination `{ data, pageInfo: { page, perPa
 | `/`                                                  | everyone           | Public feed with Daily and Long read filters |
 | `/notes/[id]`                                        | everyone           | Reading view with gallery, comments, likes   |
 | `/login`, `/register`                                | guests             | Sign in and sign up                          |
-| `/dashboard`                                         | writers            | Overview: KPIs, charts, moderation, health   |
+| `/dashboard`                                         | writers            | Overview: KPIs, unfinished drafts, charts, moderation, health |
 | `/dashboard/notes/new`, `/dashboard/notes/[id]/edit` | writers            | Editor with images                           |
-| `/dashboard/queue`                                   | writers            | Waiting room                                 |
+| `/dashboard/queue`                                   | writers            | Waiting room: notes added with **Post**      |
 | `/dashboard/posts`                                   | writers            | My posts log                                 |
 | `/profile`                                           | signed in          | Profile, address, password                   |
 | `/moderation/review`, `/moderation/hidden`           | moderators, admins | Moderation desk                              |
@@ -643,7 +643,7 @@ Copy `.env.example` to `.env`. **Never commit `.env`.**
 | `pnpm build`                                   | Production build of every package                                                            |
 | `pnpm lint` · `pnpm typecheck` · `pnpm format` | Code quality                                                                                 |
 | `pnpm test`                                    | Unit tests (Vitest)                                                                          |
-| `pnpm test:smoke`                              | 190 checks against a running API (includes direct post, bans, locks, claims, dashboard)      |
+| `pnpm test:smoke`                              | 191 checks against a running API (includes post, images, bans, locks, claims, dashboard)     |
 | `pnpm test:e2e`                                | Playwright browser tests (starts its own API on 4000 and web on 3100, stop `pnpm dev` first) |
 | `pnpm test:queue`                              | Queue timing check                                                                           |
 | `pnpm db:up` · `pnpm db:down`                  | Start or stop Postgres and Redis                                                             |
@@ -661,9 +661,9 @@ Fresh database (deletes all data): `docker compose down -v; pnpm db:up; pnpm db:
 | ---------------- | ------------------------------- | -------------------------------------------- |
 | Typecheck        | `pnpm typecheck`                | ✅ clean                                     |
 | Lint             | `pnpm lint`                     | ✅ clean                                     |
-| Unit tests       | `pnpm test`                     | ✅ 305 passing (shared 15, web 138, api 152) |
+| Unit tests       | `pnpm test`                     | ✅ 310 passing (shared 15, web 143, api 152) |
 | Web build        | `pnpm --filter @emni/web build` | ✅                                           |
-| Smoke (live API) | `pnpm test:smoke`               | ✅ 190 / 190                                 |
+| Smoke (live API) | `pnpm test:smoke`               | ✅ 191 / 191                                 |
 | Browser (E2E)    | `pnpm test:e2e`                 | ✅ 2 / 2                                     |
 
 The smoke script signs up a throwaway writer, runs the whole lifecycle (auth, queue, worker, review, trust, hide, SSE, cache, images, audit), uploads and deletes one tiny test image, then deletes the writer. Demo data is never touched.

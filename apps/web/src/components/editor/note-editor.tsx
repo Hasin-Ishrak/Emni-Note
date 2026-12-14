@@ -23,7 +23,7 @@ import {
   getNote,
   getNoteAttachments,
   isApiError,
-  postNote,
+  queueNote,
   signMediaUpload,
   updateNote,
 } from '@/lib/api';
@@ -122,8 +122,8 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
 
   const onCreated = useCallback((note: NoteDto) => {
     setCreatedId(note.id);
-    // Same screen, real address: a reload or a shared link opens this note.
-    window.history.replaceState(null, '', `/dashboard/notes/${note.id}/edit`);
+    // Keep the address on the new note page so Next does not remount the composer
+    // and clear what is being typed.
   }, []);
 
   if (noteId && noteQuery.isPending) return <ComposerSkeleton />;
@@ -302,7 +302,6 @@ function Composer({ note, onCreated }: { note?: NoteDto; onCreated: (note: NoteD
         queryClient.setQueryData(queryKeys.note(saved.id), saved);
         if (!id) {
           idRef.current = saved.id;
-          // Only rewrite the address while the writer is still here.
           if (mounted.current) onCreated(saved);
         }
         if (mounted.current) {
@@ -368,7 +367,7 @@ function Composer({ note, onCreated }: { note?: NoteDto; onCreated: (note: NoteD
     });
   }, [handleWriteError, persist]);
 
-  // Drafts save themselves a moment after typing stops.
+  // Drafts save once there is a valid title and words, a moment after typing stops.
   useEffect(() => {
     if (!autosaveOn || !shouldAutosave(facts) || saving) return;
     const timer = window.setTimeout(autosaveNow, AUTOSAVE_DELAY_MS);
@@ -376,7 +375,7 @@ function Composer({ note, onCreated }: { note?: NoteDto; onCreated: (note: NoteD
     // facts is rebuilt every render from these values.
   }, [autosaveOn, title, content, category, dirty, saving, autosaveNow]);
 
-  // Going back or to another page keeps a half written note: it waits in the waiting room.
+  // Going back or to another page keeps a half written draft.
   useEffect(() => {
     const onHide = () => autosaveNow();
     window.addEventListener('pagehide', onHide);
@@ -443,12 +442,12 @@ function Composer({ note, onCreated }: { note?: NoteDto; onCreated: (note: NoteD
         }
       }
 
-      const notice = await postNote(id);
+      const notice = await queueNote(id);
       posted.current = true;
       void queryClient.invalidateQueries({ queryKey: ['notes'] });
       markStale();
-      toast.success(notice?.text ?? 'Posted. Your note is on its way to a moderator.');
-      router.push('/dashboard/posts');
+      toast.success(notice?.text ?? 'Added to the waiting room.');
+      router.push('/dashboard/queue');
     } catch (error) {
       handleWriteError(error);
     } finally {
@@ -841,8 +840,8 @@ function Composer({ note, onCreated }: { note?: NoteDto; onCreated: (note: NoteD
                   </h2>
                   <p className="mt-1 max-w-md text-sm leading-relaxed text-muted-foreground">
                     {staged.items.length > 0
-                      ? 'Your photos upload, then your note goes to a moderator. Once approved, readers see it.'
-                      : 'Your note goes to a moderator. Once approved, readers see it.'}
+                      ? 'Your photos upload, then your note waits in the waiting room.'
+                      : 'Your note waits in the waiting room. Send all starts it.'}
                   </p>
                 </div>
                 <GatedButton
@@ -851,7 +850,7 @@ function Composer({ note, onCreated }: { note?: NoteDto; onCreated: (note: NoteD
                   pendingLabel={staged.busy ? 'Uploading photos…' : 'Posting…'}
                   onClick={() => void handlePost()}
                   describedBy={post.enabled ? undefined : postReasonId}
-                  hint="Sends it for review now. No other step needed."
+                  hint="Adds it to the waiting room. Send all starts it."
                   icon={<Send aria-hidden="true" />}
                   className="w-full sm:w-auto"
                 >
@@ -870,12 +869,12 @@ function Composer({ note, onCreated }: { note?: NoteDto; onCreated: (note: NoteD
               <p className="mt-3 text-xs text-muted-foreground">
                 Leaving before you post?{' '}
                 <Link
-                  href="/dashboard/queue"
+                  href="/dashboard"
                   className="text-brand underline decoration-brand/40 underline-offset-4 hover:decoration-brand"
                 >
                   Your unfinished notes
                 </Link>{' '}
-                wait in the waiting room.
+                stay on your desk.
               </p>
             </motion.section>
           )}

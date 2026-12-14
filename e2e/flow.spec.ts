@@ -40,6 +40,14 @@ test.describe('publish lifecycle', () => {
       .getByRole('textbox', { name: 'Note content' })
       .fill('Written by the end-to-end suite.');
 
+    // Autosave runs once a title and words are present; the editor must keep them.
+    await page.waitForTimeout(1500);
+    await expect(page.getByRole('textbox', { name: 'Note title' })).toHaveValue(title);
+    await expect(page.getByRole('textbox', { name: 'Note content' })).toContainText(
+      'Written by the end-to-end suite.',
+    );
+    await expect(page).toHaveURL(/\/dashboard\/notes\/new$/);
+
     // One step: Post is faded until there is a title and words, then sends it for review.
     const post = page.getByRole('button', { name: 'Post', exact: true });
     await expect(page.getByRole('button', { name: 'Save draft' })).toHaveCount(0);
@@ -48,7 +56,9 @@ test.describe('publish lifecycle', () => {
     await expect(page.getByText('Save your draft first')).toHaveCount(0);
     await post.click();
 
-    await expect(page).toHaveURL(/\/dashboard\/posts/);
+    await expect(page).toHaveURL(/\/dashboard\/queue$/);
+    await page.getByRole('button', { name: 'Send all' }).click();
+    await page.getByRole('button', { name: 'Send them', exact: true }).click();
 
     // Admin approves through the API, then the public page must show the note.
     await apiLogin(request, 'admin@gmail.com', '1234');

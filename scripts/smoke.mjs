@@ -1763,6 +1763,17 @@ async function smokeAttachments() {
       goodNote.body?.data?.attachmentCount === 1,
     `${goodStatus} ${moved?.publicId}`,
   );
+  const moderatorNote = await req(moderator, 'GET', `/notes/${goodId}`);
+  const reviewedImage = moderatorNote.body?.data?.attachments?.[0];
+  check(
+    'moderator reads the posted image while the note waits for review',
+    moderatorNote.status === 200 &&
+      goodStatus === 'PENDING_REVIEW' &&
+      reviewedImage?.id === moved?.id &&
+      reviewedImage?.url === moved?.url &&
+      reviewedImage?.status === 'VERIFIED',
+    `status ${moderatorNote.status} ${reviewedImage?.status} ${reviewedImage?.url}`,
+  );
   const lateSwap = await req(author, 'DELETE', `/notes/${goodId}/attachments/${moved?.id}`);
   check(
     'writer cannot remove images once the note left the editor',

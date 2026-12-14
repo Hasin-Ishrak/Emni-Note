@@ -81,17 +81,21 @@ describe('updateGate', () => {
 });
 
 describe('autosave', () => {
-  it('saves drafts quietly once something was typed', () => {
+  it('saves drafts quietly once the title and words are in place', () => {
     expect(shouldAutosave(base)).toBe(false);
-    expect(shouldAutosave(facts({ dirty: true, title: 'H' }))).toBe(true);
-    expect(shouldAutosave(facts({ dirty: true, hasBody: true }))).toBe(true);
-    expect(shouldAutosave(facts({ dirty: false, title: 'Hello' }))).toBe(false);
+    expect(shouldAutosave(facts({ dirty: true, title: 'H' }))).toBe(false);
+    expect(shouldAutosave(facts({ dirty: true, title: 'Hello' }))).toBe(false);
+    expect(shouldAutosave(facts({ dirty: true, hasBody: true }))).toBe(false);
+    expect(shouldAutosave(facts({ dirty: false, title: 'Hello', hasBody: true }))).toBe(false);
+    expect(shouldAutosave(facts({ dirty: true, title: 'Hello', hasBody: true }))).toBe(true);
   });
 
   it('never autosaves a note that has been posted', () => {
-    expect(shouldAutosave(facts({ status: 'PENDING_REVIEW', dirty: true, title: 'Hello' }))).toBe(
-      false,
-    );
+    for (const status of ['PENDING_REVIEW', 'QUEUED'] as const) {
+      expect(shouldAutosave(facts({ status, dirty: true, title: 'Hello', hasBody: true }))).toBe(
+        false,
+      );
+    }
   });
 
   it('uses a placeholder title until the real one is long enough', () => {
@@ -114,6 +118,11 @@ describe('deriveSteps', () => {
   it('shows a note waiting for review as posted', () => {
     const steps = deriveSteps(facts({ status: 'PENDING_REVIEW', title: 'Hello', hasBody: true }));
     expect(steps[2]).toMatchObject({ state: 'complete', hint: 'Waiting for review' });
+  });
+
+  it('shows a note in the queue as complete in the waiting room', () => {
+    const steps = deriveSteps(facts({ status: 'QUEUED', title: 'Hello', hasBody: true }));
+    expect(steps[2]).toMatchObject({ state: 'complete', hint: 'In the waiting room' });
   });
 });
 

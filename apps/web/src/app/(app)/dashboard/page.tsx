@@ -26,6 +26,7 @@ import { AttentionStrip, StatCards } from './_components/stat-cards';
 import { SystemCard } from './_components/system-card';
 import { ActivityCard, TrustCard } from './_components/writing-cards';
 import { WriteNoteButton } from './_components/write-note-button';
+import { UnfinishedNotes } from './queue/_components/unfinished-notes';
 
 export default function DashboardPage() {
   const { user } = useAuth();
@@ -97,6 +98,7 @@ export default function DashboardPage() {
             <>
               <AttentionStrip writing={writing} />
               <StatCards writing={writing} />
+              <UnfinishedNotes readOnly={banned} />
 
               <div className={cn('grid grid-cols-1 lg:grid-cols-3', GRID_GAP)}>
                 <div className="flex min-w-0 lg:col-span-2">

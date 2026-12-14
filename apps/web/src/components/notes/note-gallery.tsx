@@ -3,20 +3,9 @@
 import { useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
+import { galleryImages, type GalleryImage } from './note-gallery-images';
 
-/**
- * One image in a note's gallery. Saved attachments fit this shape as they are;
- * the composer's preview also passes local photos that are not saved yet.
- */
-export interface GalleryImage {
-  id: string;
-  url: string;
-  originalName?: string | null;
-  width?: number | null;
-  height?: number | null;
-  position?: number | null;
-  status?: string | null;
-}
+export type { GalleryImage } from './note-gallery-images';
 
 function nameOf(image: GalleryImage, index: number): string {
   return image.originalName?.trim() || `Image ${index + 1}`;
@@ -37,11 +26,12 @@ export function NoteGallery({
   className?: string;
 }) {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
-  const shown = (images ?? [])
-    .map((image, index) => ({ image, order: image.position ?? index }))
-    .filter(({ image }) => image.status !== 'FAILED' && image.url)
-    .sort((a, b) => a.order - b.order)
-    .map(({ image }) => image);
+  const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
+  const shown = galleryImages(images).filter((image) => !broken.has(image.id));
+
+  function markBroken(id: string) {
+    setBroken((previous) => new Set(previous).add(id));
+  }
 
   if (shown.length === 0) return null;
 
@@ -81,6 +71,7 @@ export function NoteGallery({
                   decoding="async"
                   width={image.width ?? undefined}
                   height={image.height ?? undefined}
+                  onError={() => markBroken(image.id)}
                   className={cn(
                     'size-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100',
                     shown.length === 1 ? 'max-h-[32rem]' : 'aspect-[4/3]',
@@ -109,6 +100,10 @@ export function NoteGallery({
               <img
                 src={active.url}
                 alt={nameOf(active, openIndex)}
+                onError={() => {
+                  markBroken(active.id);
+                  setOpenIndex(null);
+                }}
                 className="max-h-[80dvh] w-full rounded-xl object-contain"
               />
             </>

@@ -24,6 +24,7 @@ import { cn } from '@/lib/utils';
 import { WhyDisabled } from '@/components/account/why-disabled';
 import { BanWriterButton } from '@/components/moderation/writer-ban';
 import { CategoryBadge, StatusBadge } from '@/components/status-badge';
+import { NoteGallery } from '@/components/notes/note-gallery';
 import { QueryError } from '@/components/query-error';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -216,6 +217,7 @@ function ReviewBody({ summary, onDone }: { summary: NoteSummaryDto; onDone: () =
               className="prose-note max-w-prose"
               dangerouslySetInnerHTML={{ __html: note.content }}
             />
+            <NoteGallery images={note.attachments} title={summary.title} />
             {note.reviews.length > 0 && (
               <div className="mt-8 border-t border-border pt-5">
                 <h3 className="text-xs font-medium text-muted-foreground">Earlier reviews</h3>

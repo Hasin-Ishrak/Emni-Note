@@ -99,7 +99,7 @@ export function sentReason(status: NoteStatus): string {
 /** "Post": a title, a few words, and nothing still running. No other step needed. */
 export function postGate(facts: ComposerFacts): Gate {
   if (facts.status && !isPostable(facts.status)) return shut(sentReason(facts.status));
-  if (facts.posting) return shut('Posting your note now.');
+  if (facts.posting) return shut('Adding your note to the waiting room.');
   const problem = titleProblem(facts.title);
   if (problem) return shut(problem);
   if (!facts.hasBody) return shut('Write a few words to post.');
@@ -117,13 +117,13 @@ export function updateGate(facts: ComposerFacts): Gate {
   return open;
 }
 
-/** Drafts save themselves: only while the note is still on the desk and something was typed. */
+/** Drafts save themselves once the note has a real title and some words. */
 export function shouldAutosave(
   facts: Pick<ComposerFacts, 'status' | 'dirty' | 'title' | 'hasBody'>,
 ): boolean {
   if (!isPostable(facts.status)) return false;
   if (!facts.dirty) return false;
-  return facts.title.trim().length > 0 || facts.hasBody;
+  return titleProblem(facts.title) === null && facts.hasBody;
 }
 
 /** The title a quiet save sends: the writer's own, or a placeholder until it is long enough. */
@@ -181,7 +181,12 @@ export function deriveSteps(facts: ComposerFacts): ComposerStep[] {
       id: 'post',
       label: 'Post',
       state: 'complete',
-      hint: facts.status === 'PENDING_REVIEW' ? 'Waiting for review' : 'Posted',
+      hint:
+        facts.status === 'QUEUED'
+          ? 'In the waiting room'
+          : facts.status === 'PENDING_REVIEW'
+            ? 'Waiting for review'
+            : 'Posted',
     };
   } else if (postGate(facts).enabled) {
     post = { id: 'post', label: 'Post', state: 'current', hint: 'Ready when you are' };
