@@ -77,6 +77,7 @@ export class EventsService implements EventBusPort, OnModuleInit, OnModuleDestro
         .expire(logKey, EVENTS_LOG_TTL_SECONDS)
         .publish(channel, raw)
         .exec();
+      this.debugMessage('published', channel, raw);
     } catch (error) {
       this.logger.error(
         { event: 'redis.command.failed', op: 'events.publish', channel, err: this.describe(error) },
@@ -89,6 +90,7 @@ export class EventsService implements EventBusPort, OnModuleInit, OnModuleDestro
     const raw = JSON.stringify(this.envelope(input));
     try {
       await this.redis.client.publish(redisKeys.adminChannel, raw);
+      this.debugMessage('published', redisKeys.adminChannel, raw);
     } catch (error) {
       this.logger.error(
         {
@@ -116,6 +118,7 @@ export class EventsService implements EventBusPort, OnModuleInit, OnModuleDestro
         .expire(redisKeys.publicLog, PUBLIC_LOG_TTL_SECONDS)
         .publish(redisKeys.publicChannel, raw)
         .exec();
+      this.debugMessage('published', redisKeys.publicChannel, raw);
     } catch (error) {
       this.logger.error(
         { event: 'redis.command.failed', op: 'events.publish_public', err: this.describe(error) },
@@ -294,12 +297,20 @@ export class EventsService implements EventBusPort, OnModuleInit, OnModuleDestro
     if (!set) {
       set = new Set();
       this.listeners.set(channel, set);
-      void this.redis.subscriber.subscribe(channel).catch((error: unknown) => {
-        this.logger.error(
-          { event: 'redis.command.failed', op: 'events.subscribe', channel, err: this.describe(error) },
-          'Failed to subscribe to SSE channel',
-        );
-      });
+      void this.redis.subscriber
+        .subscribe(channel)
+        .then((count) =>
+          this.logger.info(
+            { event: 'sse.subscribed', channel, channels: count },
+            `sse: subscribed to ${channel} (${count} channel${count === 1 ? '' : 's'} on redis:sub)`,
+          ),
+        )
+        .catch((error: unknown) => {
+          this.logger.error(
+            { event: 'redis.command.failed', op: 'events.subscribe', channel, err: this.describe(error) },
+            `sse: subscribe to ${channel} FAILED: ${this.describe(error)}`,
+          );
+        });
     }
     set.add(listener);
   }
@@ -310,17 +321,37 @@ export class EventsService implements EventBusPort, OnModuleInit, OnModuleDestro
     set.delete(listener);
     if (set.size > 0) return;
     this.listeners.delete(channel);
-    void this.redis.subscriber.unsubscribe(channel).catch((error: unknown) => {
-      this.logger.error(
-        { event: 'redis.command.failed', op: 'events.unsubscribe', channel, err: this.describe(error) },
-        'Failed to unsubscribe from SSE channel',
-      );
-    });
+    void this.redis.subscriber
+      .unsubscribe(channel)
+      .then(() =>
+        this.logger.info(
+          { event: 'sse.unsubscribed', channel },
+          `sse: unsubscribed from ${channel} (no streams left)`,
+        ),
+      )
+      .catch((error: unknown) => {
+        this.logger.error(
+          { event: 'redis.command.failed', op: 'events.unsubscribe', channel, err: this.describe(error) },
+          'Failed to unsubscribe from SSE channel',
+        );
+      });
+  }
+
+  /** Per-message detail, debug only: `sse: queue.updated on emni:events:author:… → 2 streams`. */
+  private debugMessage(direction: 'published' | 'received', channel: string, raw: string, streams?: number): void {
+    if (!this.logger.isLevelEnabled('debug')) return;
+    const type = this.parse(raw)?.event ?? 'unknown';
+    const target = streams === undefined ? '' : ` → ${streams} stream${streams === 1 ? '' : 's'}`;
+    this.logger.debug(
+      { event: `sse.message.${direction}`, channel, type, bytes: raw.length, streams },
+      `sse: ${direction} ${type} on ${channel}${target}`,
+    );
   }
 
   private onRedisMessage = (channel: string, message: string): void => {
     const set = this.listeners.get(channel);
     if (!set) return;
+    this.debugMessage('received', channel, message, set.size);
     for (const listener of set) {
       try {
         listener(message);

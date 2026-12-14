@@ -1,0 +1,36 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "dev",
+      "detail": "Docker, database, migrations, then API (4000) and web (3100): pnpm dev",
+      "type": "shell",
+      "command": "pnpm dev",
+      "group": { "kind": "build", "isDefault": true },
+      "isBackground": true,
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": {
+        "owner": "emni-dev",
+        "pattern": { "regexp": "^✖ (.*)$", "message": 1 },
+        "background": {
+          "activesBegin": "Emni Note · dev",
+          "beginsPattern": "Emni Note · dev",
+          "endsPattern": "Emni Note is running|not answering after"
+        }
+      }
+    },
+    {
+      "label": "dev (no browser)",
+      "type": "shell",
+      "command": "pnpm dev --no-open",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "stop containers",
+      "type": "shell",
+      "command": "pnpm db:down",
+      "problemMatcher": []
+    }
+  ]
+}

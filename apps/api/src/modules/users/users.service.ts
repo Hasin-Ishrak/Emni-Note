@@ -1,10 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, ilike, or, sql, type SQL } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import {
   USER_ROLE_LABELS,
-  buildPageNumberInfo,
-  pageOffset,
-  parseSort,
   type ListUsersPageQuery,
   type PagedResult,
   type PublicUserDto,
@@ -17,16 +14,9 @@ import { AppError } from '../../common/errors';
 import { currentRequestId } from '../../common/request-context';
 import type { AuditActor } from '../audit/audit.service';
 import { AuditService } from '../audit/audit.service';
-import { toPublicUser } from '../auth/auth.mapper';
+import { resolvePublicUser } from '../auth/auth.mapper';
 import { TrustService } from '../trust/trust.service';
-
-const USER_SORT_FIELDS = ['createdAt', 'name', 'email', 'role'] as const;
-const USER_SORT_COLUMNS = {
-  createdAt: users.createdAt,
-  name: users.name,
-  email: users.email,
-  role: users.role,
-} as const;
+import { listUsersPage } from './users.query';
 
 @Injectable()
 export class UsersService {
@@ -36,39 +26,13 @@ export class UsersService {
     private readonly trust: TrustService,
   ) {}
 
+  /** `?page&perPage&sort&q&role&trusted&banned`. Sort fields: createdAt, name, email, role, bannedAt. */
   async list(query: ListUsersPageQuery): Promise<PagedResult<PublicUserDto>> {
-    const conditions: SQL[] = [];
-    if (query.role) conditions.push(eq(users.role, query.role));
-    if (query.trusted !== undefined) conditions.push(eq(users.trusted, query.trusted));
-    if (query.q) {
-      const pattern = `%${query.q}%`;
-      const search = or(ilike(users.name, pattern), ilike(users.email, pattern));
-      if (search) conditions.push(search);
-    }
-    const where = conditions.length ? and(...conditions) : undefined;
-    const sort = parseSort(query.sort, USER_SORT_FIELDS, { field: 'createdAt', direction: 'desc' });
-    const column = USER_SORT_COLUMNS[sort.field];
-    const order = sort.direction === 'asc' ? asc : desc;
-
-    const [rows, [count]] = await Promise.all([
-      this.database.db
-        .select()
-        .from(users)
-        .where(where)
-        .orderBy(order(column), order(users.id))
-        .limit(query.perPage)
-        .offset(pageOffset(query.page, query.perPage)),
-      this.database.db.select({ value: sql<number>`count(*)::int` }).from(users).where(where),
-    ]);
-
-    return {
-      items: rows.map(toPublicUser),
-      pageInfo: buildPageNumberInfo(query.page, query.perPage, Number(count?.value ?? 0)),
-    };
+    return listUsersPage(this.database.db, query);
   }
 
   async setTrust(actor: AuditActor, userId: string, trusted: boolean): Promise<PublicUserDto> {
-    return toPublicUser(await this.trust.setTrusted(actor, userId, trusted));
+    return resolvePublicUser(this.database.db, await this.trust.setTrusted(actor, userId, trusted));
   }
 
   async updateRole(
@@ -123,7 +87,7 @@ export class UsersService {
         return row;
       });
 
-      return toPublicUser(updated);
+      return await resolvePublicUser(this.database.db, updated);
     } catch (error) {
       await this.recordFailure(actor, userId, input.role, error);
       throw error;

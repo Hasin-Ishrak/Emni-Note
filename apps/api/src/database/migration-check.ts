@@ -7,8 +7,14 @@ export interface BundledMigration {
   tag: string;
   /** Journal `when` value; drizzle stores it as `created_at` in the migrations table. */
   when: number;
-  /** sha256 of the migration SQL file, exactly as drizzle computes it. */
+  /** sha256 of the migration SQL file with LF line endings, as drizzle computes it. */
   hash: string;
+  /**
+   * The same SQL hashed with CRLF line endings. drizzle-kit hashes the file exactly as it
+   * reads it, so a database migrated from a Windows checkout (CRLF) stores this hash.
+   * Either one means the same migration was applied.
+   */
+  crlfHash?: string;
 }
 
 /** One row of `drizzle.__drizzle_migrations`. */
@@ -59,7 +65,7 @@ export function compareMigrationState(
 
   const hashMismatches = applied.flatMap((migration) => {
     const match = bundledByWhen.get(migration.createdAt);
-    if (!match || match.hash === migration.hash) return [];
+    if (!match || match.hash === migration.hash || match.crlfHash === migration.hash) return [];
     return [
       {
         tag: match.tag,
@@ -108,13 +114,15 @@ export function loadBundledMigrations(journalPath: string): BundledMigration[] {
       throw new Error(`Migration journal entry ${entry.tag} has no SQL file at ${sqlPath}`);
     }
     const sql = readFileSync(sqlPath, 'utf8');
+    // Drizzle hashes the migration file content exactly as it was applied. Git checks
+    // the same file out with CRLF on Windows, so the database may hold either the LF or
+    // the CRLF hash depending on where `db:migrate` ran. Both are the same migration.
+    const lf = sql.replace(/\r\n/g, '\n');
     return {
       tag: entry.tag,
       when: entry.when,
-      // Drizzle hashes the migration file content as it was applied. Git checks the
-      // same file out with CRLF on Windows, so normalize before hashing or every
-      // Windows checkout would look like a hash mismatch.
-      hash: createHash('sha256').update(sql.replace(/\r\n/g, '\n')).digest('hex'),
+      hash: createHash('sha256').update(lf).digest('hex'),
+      crlfHash: createHash('sha256').update(lf.replace(/\n/g, '\r\n')).digest('hex'),
     };
   });
 }

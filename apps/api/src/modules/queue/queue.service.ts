@@ -13,7 +13,6 @@ import {
   buildPageNumberInfo,
   pageOffset,
   type ListQueueQuery,
-  type NoteStatus,
   type PagedResult,
   type PostAllResultDto,
   type QueueBatchDto,
@@ -25,7 +24,7 @@ import {
 import { DatabaseService } from '../../database/database.module';
 import { notes, publishJobs } from '../../database/schema';
 import { AppError } from '../../common/errors';
-import { LOGGER } from '../../common/logger';
+import { LOGGER, shortId } from '../../common/logger';
 import { EventBusPort } from '../../common/ports';
 import { AuditService, type AuditActor } from '../audit/audit.service';
 import { liveJobBelongsToOtherRun } from '../publishing/publish.rules';
@@ -46,6 +45,7 @@ import {
   loadQueueSnapshot,
   unfinishedBatchRunsWhere,
 } from './queue-snapshot';
+import { canJoinQueue } from './queue.rules';
 
 export interface PublishJobData {
   noteId: string;
@@ -59,8 +59,6 @@ export interface QueueActor {
 }
 
 type Tx = Parameters<Parameters<DatabaseService['db']['transaction']>[0]>[0];
-
-const QUEUEABLE_STATUSES: NoteStatus[] = ['DRAFT', 'REJECTED', 'FAILED'];
 
 @Injectable()
 export class QueueService {
@@ -116,7 +114,7 @@ export class QueueService {
       const [note] = await tx.select().from(notes).where(eq(notes.id, noteId)).limit(1).for('update');
       if (!note) throw new AppError('NOT_FOUND');
       if (note.authorId !== actor.id) throw new AppError('NOTE_NOT_OWNED');
-      if (!QUEUEABLE_STATUSES.includes(note.status)) throw new AppError('INVALID_TRANSITION');
+      if (!canJoinQueue(note.status)) throw new AppError('INVALID_TRANSITION');
 
       const position = (await this.maxPosition(tx, actor.id)) + 1;
       await tx
@@ -189,6 +187,51 @@ export class QueueService {
     const queue = await this.broadcastQueue(actor.id);
     if (removedRuns.length > 0) await this.broadcastBatch(actor.id);
     return { noteId, queue };
+  }
+
+  /**
+   * Account ban: every waiting note of the author goes back to DRAFT and its runs that
+   * never started are dropped, exactly like `removeFromQueue` one note at a time. A
+   * note already PUBLISHING is left to finish; PENDING_REVIEW is not touched.
+   * Returns the ids of the notes taken out of the waiting room.
+   */
+  async dequeueAllForAuthor(authorId: string): Promise<string[]> {
+    const { noteIds, removedRuns } = await this.database.db.transaction(async (tx) => {
+      await this.lockAuthor(tx, authorId);
+      const waiting = await tx
+        .update(notes)
+        .set({ status: 'DRAFT', queuePosition: null, updatedAt: new Date() })
+        .where(and(eq(notes.authorId, authorId), eq(notes.status, 'QUEUED')))
+        .returning({ id: notes.id });
+      const ids = waiting.map((row) => row.id);
+      if (ids.length === 0) return { noteIds: ids, removedRuns: [] };
+      const runs = await tx
+        .delete(publishJobs)
+        .where(
+          and(inArray(publishJobs.noteId, ids), isNull(publishJobs.finishedAt), isNull(publishJobs.startedAt)),
+        )
+        .returning({ noteId: publishJobs.noteId, dispatchedAt: publishJobs.dispatchedAt });
+      return { noteIds: ids, removedRuns: runs };
+    });
+
+    for (const run of removedRuns) {
+      if (run.dispatchedAt === null) continue;
+      try {
+        await this.removeNoteJob(run.noteId);
+      } catch (error) {
+        this.logger.warn(
+          { event: 'queue.job.removed', noteId: run.noteId, removed: false, err: this.describe(error) },
+          'Note dequeued in the database but its publish job could not be removed',
+        );
+      }
+    }
+
+    if (noteIds.length > 0) {
+      await this.kick(authorId);
+      await this.broadcastQueue(authorId).catch(() => undefined);
+      if (removedRuns.length > 0) await this.broadcastBatch(authorId);
+    }
+    return noteIds;
   }
 
   /** Single item move: top, bottom, one up, one down, or before another waiting note. */
@@ -382,6 +425,8 @@ export class QueueService {
    */
   async kick(authorId: string): Promise<DripDecision> {
     let decision: DripDecision;
+    // Log detail only: which batch the dispatched run belongs to and where it stood.
+    let picked: { batchId: string | null; position: number | null; inBatch: number } | undefined;
     try {
       decision = await this.database.db.transaction(async (tx) => {
         await this.lockAuthor(tx, authorId);
@@ -391,6 +436,7 @@ export class QueueService {
           .select({
             runId: publishJobs.id,
             noteId: publishJobs.noteId,
+            batchId: publishJobs.batchId,
             position: notes.queuePosition,
             createdAt: publishJobs.createdAt,
             dispatchedAt: publishJobs.dispatchedAt,
@@ -401,6 +447,8 @@ export class QueueService {
 
         const next = pickNextRun(runs);
         if (next.action === 'dispatch') {
+          const run = runs.find((candidate) => candidate.runId === next.runId);
+          picked = { batchId: run?.batchId ?? null, position: run?.position ?? null, inBatch: runs.length };
           await tx
             .update(publishJobs)
             .set({ dispatchedAt: new Date(), updatedAt: new Date() })
@@ -430,8 +478,21 @@ export class QueueService {
         return { action: 'busy', runId: decision.runId, noteId: decision.noteId };
       }
       this.logger.info(
-        { event: 'queue.drip.dispatched', authorId, noteId: decision.noteId, runId: decision.runId },
-        'Next note of the batch handed to the worker',
+        {
+          event: 'queue.drip.dispatched',
+          authorId,
+          noteId: decision.noteId,
+          runId: decision.runId,
+          batchId: picked?.batchId,
+          position: picked?.position,
+          inBatch: picked?.inBatch,
+          result,
+        },
+        result === 'deduped'
+          ? `bullmq: note ${shortId(decision.noteId)} already has a live job (batch ${shortId(picked?.batchId)})`
+          : `bullmq: job added for note ${shortId(decision.noteId)} (batch ${shortId(picked?.batchId)}, position ${
+              picked?.position ?? '-'
+            }, ${picked?.inBatch ?? '?'} unsent in batch)`,
       );
     } catch (error) {
       // Leave it for the recovery cron: the run goes back to waiting.
@@ -644,7 +705,11 @@ export class QueueService {
         },
       );
 
-      this.logger.info({ event: 'queue.job.enqueued', noteId, jobId: noteId, runId }, 'Publish job enqueued');
+      // kick() logs the info line with batch and position; this is the raw BullMQ detail.
+      this.logger.debug(
+        { event: 'queue.job.enqueued', noteId, jobId: noteId, runId, attempts: JOB_ATTEMPTS },
+        `bullmq: queue.add ${JOB_PUBLISH_NOTE} ${shortId(noteId)}`,
+      );
       return 'enqueued';
     } catch (error) {
       if (error instanceof AppError) throw error;

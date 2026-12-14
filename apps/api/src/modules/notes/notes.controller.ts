@@ -117,6 +117,17 @@ export class NotesController {
     return this.notes.update(user, id, body);
   }
 
+  /** New DRAFT with the same title, text and kind (no images). Owner only, any status. */
+  @Post(':id/duplicate')
+  @Roles(...WRITER_ROLES)
+  @Notice('NOTE_DUPLICATED')
+  duplicate(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ZodValidationPipe(idSchema)) id: string,
+  ): Promise<NoteDto> {
+    return this.notes.duplicate(user, id);
+  }
+
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @Notice('NOTE_DELETED')

@@ -3,10 +3,13 @@
 import { Suspense, useMemo, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, MoreHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import { NOTE_CATEGORIES, type HiddenNoteDto } from '@emni/shared';
 import { errorHint, errorMessage, getModerationHidden, isAbortError, unhideNote } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
+import { READ_ONLY_COPY } from '@/lib/labels';
+import { queryKeys } from '@/lib/query-keys';
 import { formatDateTime } from '@/lib/format';
 import { categoryLabel } from '@/lib/labels';
 import {
@@ -22,8 +25,20 @@ import {
 import { PageHeader } from '@/components/page-header';
 import { QueryError } from '@/components/query-error';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { WhyDisabled } from '@/components/account/why-disabled';
+import { BanDialog } from '@/components/moderation/ban-dialog';
+import { RowReveal, TableTotal } from '@/components/moderation/table-motion';
+import type { BanTarget } from '@/components/moderation/use-ban-actions';
+import { BanWriterMenuItem } from '@/components/moderation/writer-ban';
 import { CategoryBadge } from '@/components/status-badge';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
 
 const DEFAULT_SORTING = [{ id: 'hiddenAt', desc: true }];
@@ -93,7 +108,10 @@ const baseColumns: ColumnDef<HiddenNoteDto, unknown>[] = [
 
 function HiddenTable() {
   const queryClient = useQueryClient();
+  const { isBanned } = useAuth();
   const [target, setTarget] = useState<HiddenNoteDto | null>(null);
+  const [banTarget, setBanTarget] = useState<BanTarget | null>(null);
+  const [banOpen, setBanOpen] = useState(false);
 
   const query = useDataTableQuery({ columns: baseColumns, defaultSorting: DEFAULT_SORTING });
   const list = useQuery({
@@ -101,6 +119,7 @@ function HiddenTable() {
     queryFn: ({ signal }) => getModerationHidden(toApiParams(query), signal),
     placeholderData: keepPreviousData,
   });
+  const rows = list.data?.data ?? [];
 
   const mutation = useMutation({
     mutationFn: (note: HiddenNoteDto) => unhideNote(note.id),
@@ -116,6 +135,7 @@ function HiddenTable() {
       void queryClient.invalidateQueries({ queryKey: ['moderation'] });
       void queryClient.invalidateQueries({ queryKey: ['notes'] });
       void queryClient.invalidateQueries({ queryKey: ['audit'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dashboardOverview });
     },
   });
 
@@ -127,21 +147,55 @@ function HiddenTable() {
         enableSorting: false,
         enableHiding: false,
         header: () => <span className="sr-only">Actions</span>,
-        cell: ({ row }) => (
-          <Button variant="outline" size="sm" onClick={() => setTarget(row.original)}>
-            <Eye className="size-4" aria-hidden="true" />
-            Unhide
-          </Button>
-        ),
+        meta: { className: 'text-right' },
+        cell: ({ row }) => {
+          const note = row.original;
+          return (
+            <div className="flex items-center justify-end gap-1">
+              <WhyDisabled reason={isBanned ? READ_ONLY_COPY.moderate : null} side="left">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setTarget(note)}
+                  disabled={isBanned}
+                  aria-label={`Unhide ${note.title}`}
+                >
+                  <Eye className="size-4" aria-hidden="true" />
+                  Unhide
+                </Button>
+              </WhyDisabled>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon-sm" aria-label={`More for ${note.title}`}>
+                    <MoreHorizontal className="size-4" aria-hidden="true" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-60">
+                  <DropdownMenuLabel className="truncate font-normal text-muted-foreground">
+                    Written by {note.author.name}
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <BanWriterMenuItem
+                    author={note.author}
+                    onPick={(picked) => {
+                      setBanTarget(picked);
+                      setBanOpen(true);
+                    }}
+                  />
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          );
+        },
       },
     ],
-    [],
+    [isBanned],
   );
 
   const { table } = useDataTable({
     columns,
     defaultSorting: DEFAULT_SORTING,
-    data: list.data?.data ?? [],
+    data: rows,
     pageInfo: list.data?.pageInfo,
     enableRowSelection: false,
     getRowId: (row) => row.id,
@@ -156,22 +210,28 @@ function HiddenTable() {
 
   return (
     <>
-      <DataTable
-        table={table}
-        isFetching={list.isFetching}
-        noun={['hidden note', 'hidden notes']}
-        empty={
-          <div className="mx-auto max-w-sm space-y-1">
-            <EyeOff className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
-            <p className="font-serif text-lg font-medium">Nothing is hidden.</p>
-            <p className="text-sm text-muted-foreground">
-              Every live note is in view. Notes you hide will wait here.
-            </p>
-          </div>
-        }
-      >
-        <DataTableToolbar table={table} searchPlaceholder="Search titles…" />
-      </DataTable>
+      <RowReveal rowsKey={rows.map((row) => row.id).join()}>
+        <DataTable
+          table={table}
+          isFetching={list.isFetching}
+          noun={['hidden note', 'hidden notes']}
+          empty={
+            <div className="mx-auto max-w-sm space-y-1">
+              <EyeOff className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
+              <p className="font-serif text-lg font-medium">Nothing is hidden.</p>
+              <p className="text-sm text-muted-foreground">
+                Every live note is in view. Notes you hide will wait here.
+              </p>
+            </div>
+          }
+        >
+          <DataTableToolbar table={table} searchPlaceholder="Search titles…">
+            <TableTotal total={list.data?.pageInfo.total} noun={['hidden', 'hidden']} />
+          </DataTableToolbar>
+        </DataTable>
+      </RowReveal>
+
+      <BanDialog target={banTarget} open={banOpen} onOpenChange={setBanOpen} />
 
       <ConfirmDialog
         open={Boolean(target)}

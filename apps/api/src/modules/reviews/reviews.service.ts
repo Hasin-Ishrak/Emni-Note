@@ -1,8 +1,10 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { and, asc, eq, gt, or, type SQL } from 'drizzle-orm';
 import {
+  SSE_EVENTS,
   buildPageInfo,
   canModerate,
+  type NoteReviewClaimEvent,
   decodeCursor,
   encodeCursor,
   type ListCommentsQuery,
@@ -27,7 +29,7 @@ import { currentRequestId } from '../../common/request-context';
 import type { AuthenticatedUser } from '../../common/auth.types';
 import { EventBusPort, NoteCachePort } from '../../common/ports';
 import { AuditService } from '../audit/audit.service';
-import { noteCountColumns, toNoteSummary } from '../notes/notes.mapper';
+import { noteAuthorColumns, noteCountColumns, toNoteSummary } from '../notes/notes.mapper';
 import { toReviewDto } from './reviews.mapper';
 import { TrustService } from '../trust/trust.service';
 
@@ -89,7 +91,7 @@ export class ReviewsService {
     }
 
     const rows = await this.database.db
-      .select({ note: notes, authorName: users.name, ...noteCountColumns })
+      .select({ note: notes, ...noteAuthorColumns, ...noteCountColumns })
       .from(notes)
       .innerJoin(users, eq(users.id, notes.authorId))
       .where(and(...conditions))
@@ -112,6 +114,7 @@ export class ReviewsService {
       review: ReviewRow;
       note: NoteRow;
       authorName: string;
+      hadClaim: boolean;
     };
 
     try {
@@ -142,9 +145,17 @@ export class ReviewsService {
         const [updated] = await tx
           .update(notes)
           .set(
+            // A decision ends the review claim, if one was open.
             approved
-              ? { status: 'PUBLISHED', publishedAt: now, updatedAt: now, queuePosition: null }
-              : { status: 'REJECTED', updatedAt: now },
+              ? {
+                  status: 'PUBLISHED',
+                  publishedAt: now,
+                  updatedAt: now,
+                  queuePosition: null,
+                  reviewStartedAt: null,
+                  reviewStartedBy: null,
+                }
+              : { status: 'REJECTED', updatedAt: now, reviewStartedAt: null, reviewStartedBy: null },
           )
           .where(eq(notes.id, noteId))
           .returning();
@@ -171,7 +182,12 @@ export class ReviewsService {
           await this.trust.recordStrike(tx, updated.authorId, admin, 'declined', noteId);
         }
 
-        return { review, note: updated, authorName: found.authorName };
+        return {
+          review,
+          note: updated,
+          authorName: found.authorName,
+          hadClaim: found.note.reviewStartedAt !== null,
+        };
       });
     } catch (error) {
       if (error instanceof AppError && error.code === 'INVALID_TRANSITION') {
@@ -207,6 +223,12 @@ export class ReviewsService {
           },
         })
         .catch(() => undefined);
+      if (outcome.hadClaim) {
+        const released: NoteReviewClaimEvent = { noteId, reviewStartedAt: null };
+        await this.events
+          .publishToAuthor(outcome.note.authorId, { event: SSE_EVENTS.noteReviewClaim, payload: { ...released } })
+          .catch(() => undefined);
+      }
     }
 
     return {

@@ -1,21 +1,9 @@
 'use client';
 
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useMemo,
-  type ReactNode,
-} from 'react';
+import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LoginInput, PublicUserDto, RegisterInput, UserRole } from '@emni/shared';
-import {
-  getMe,
-  loginRequest,
-  logoutRequest,
-  refreshRequest,
-  registerRequest,
-} from './api';
+import { getMe, loginRequest, logoutRequest, refreshRequest, registerRequest } from './api';
 import { queryKeys } from './query-keys';
 
 interface AuthContextValue {
@@ -25,10 +13,18 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   isAdmin: boolean;
   isAuthor: boolean;
+  /**
+   * True while a moderator has banned this account: it can sign in and read,
+   * but every write (notes, queue, images, comments, likes, shares, moderation)
+   * is refused with USER_BANNED. Gate write UI on this.
+   */
+  isBanned: boolean;
   login: (input: LoginInput) => Promise<PublicUserDto>;
   register: (input: RegisterInput) => Promise<PublicUserDto>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
+  /** Refetches `/auth/me`, for example after a ban or unban arrives. */
+  reloadUser: () => Promise<void>;
   hasRole: (...roles: UserRole[]) => boolean;
 }
 
@@ -86,6 +82,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       queryClient.removeQueries({ queryKey: ['users'] });
       queryClient.removeQueries({ queryKey: ['audit'] });
       queryClient.removeQueries({ queryKey: ['reviews'] });
+      queryClient.removeQueries({ queryKey: ['moderation'] });
+      queryClient.removeQueries({ queryKey: queryKeys.dashboardOverview });
     }
   }, [queryClient, setUser]);
 
@@ -93,6 +91,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await refreshRequest();
     await fetchAndStoreUser();
   }, [fetchAndStoreUser]);
+
+  const reloadUser = useCallback(async (): Promise<void> => {
+    await queryClient.invalidateQueries({ queryKey: queryKeys.authMe }, { cancelRefetch: false });
+  }, [queryClient]);
 
   const hasRole = useCallback(
     (...roles: UserRole[]): boolean => {
@@ -110,13 +112,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isAuthenticated: Boolean(user),
       isAdmin: user?.role === 'ADMIN',
       isAuthor: user?.role === 'AUTHOR',
+      isBanned: Boolean(user?.bannedAt),
       login,
       register,
       logout,
       refresh,
+      reloadUser,
       hasRole,
     }),
-    [user, meQuery.isPending, login, register, logout, refresh, hasRole],
+    [user, meQuery.isPending, login, register, logout, refresh, reloadUser, hasRole],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -1,3 +1,7 @@
+# Fixed project name: the same containers and volumes from any folder, clone or git worktree
+# (the default name comes from the folder, and container_name below must stay unique).
+name: emniblog
+
 services:
   postgres:
     image: postgres:16-alpine

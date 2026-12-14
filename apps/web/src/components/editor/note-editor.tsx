@@ -1,329 +1,534 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { MotionConfig, motion } from 'framer-motion';
 import {
   AlertCircle,
   ArrowLeft,
-  EyeOff,
   Eye,
+  EyeOff,
   Hourglass,
-  Loader2,
+  Info,
   Save,
-  Sparkles,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  MAX_NOTE_IMAGES,
   createNoteSchema,
-  type ApiNotice,
   type NoteCategory,
   type NoteDto,
-  type NoteStatus,
+  type NoteSummaryDto,
 } from '@emni/shared';
 import {
   createNote,
+  errorHint,
   errorMessage,
+  fieldErrorsFrom,
   getNote,
+  getNoteAttachments,
+  isApiError,
   queueNote,
   updateNote,
 } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 import { queryKeys } from '@/lib/query-keys';
-import { formatDateTime, readingMinutes, wordCount } from '@/lib/format';
-import { StatusBadge } from '@/components/status-badge';
+import { readingMinutes, wordCount } from '@/lib/format';
+import { hasText, htmlToText, toExcerpt } from '@/lib/note-text';
+import { useMediaQuery } from '@/lib/use-media-query';
+import { cn } from '@/lib/utils';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { QueryError } from '@/components/query-error';
-import { RichTextEditor } from '@/components/editor/rich-text-editor';
-import { ReadingPreview } from '@/components/editor/reading-preview';
+import { StatusBadge } from '@/components/status-badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { cn } from '@/lib/utils';
-import { categoryLongLabel } from '@/lib/labels';
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+} from '@/components/ui/sheet';
 import { describeMediaErrorParts } from '@/components/media/media-errors';
-import { NoteImages } from '@/components/editor/note-images';
+import { useStagedImages } from '@/components/media/use-staged-images';
+import type { GalleryImage } from '@/components/notes/note-gallery';
+import { ComposerStepper } from './composer-stepper';
+import {
+  deriveSteps,
+  imagesGate,
+  leaveCopy,
+  saveGate,
+  sendGate,
+  type ComposerFacts,
+  type StepId,
+} from './composer-state';
+import { GatedButton } from './gated-button';
+import { lockedWhileEditingMessage, reasonFromStatus, resolveLock } from './lock-copy';
+import { LockedNoteView } from './locked-note-view';
+import { NoteImages, attachmentsKey } from './note-images';
+import { NotePreview, type PreviewArticle, type PreviewMode } from './note-preview';
+import { RichTextEditor } from './rich-text-editor';
+import { SaveState } from './save-state';
+import { SegmentedControl } from './segmented-control';
+import { TitleField } from './title-field';
+import { useLeaveGuard } from './use-leave-guard';
 
 interface Snapshot {
   title: string;
-  category: NoteCategory;
   content: string;
+  category: NoteCategory;
 }
 
-interface SaveResult {
-  note: NoteDto;
-  saveNotice?: ApiNotice;
-  queueNotice?: ApiNotice;
-  queueError?: string;
-  queued: boolean;
-}
+const KINDS = [
+  { value: 'DAILY', label: 'Daily note' },
+  { value: 'LONG_TERM', label: 'Long read' },
+] as const;
 
-const QUEUEABLE: NoteStatus[] = ['DRAFT', 'REJECTED', 'FAILED'];
+const KIND_HINTS: Record<NoteCategory, string> = {
+  DAILY: 'A short note of the day.',
+  LONG_TERM: 'A longer piece, kept for slower reading.',
+};
 
-function hasContent(html: string): boolean {
-  return html
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .trim().length > 0;
-}
+/** Side by side preview needs room for two comfortable columns next to the sidebar. */
+const WIDE_QUERY = '(min-width: 1400px)';
+const PREVIEW_PREF_KEY = 'emni.composer.preview';
 
+const SECTION_IDS: Record<StepId, string> = {
+  write: 'compose-write',
+  images: 'compose-images',
+  send: 'compose-send',
+};
+
+/**
+ * The composer: Write, then Images, then Send. Loads the note (polling while it
+ * waits for review so a moderator's claim locks it promptly) and hands over to
+ * the read only view whenever the server says the note cannot change.
+ */
 export function NoteEditor({ noteId }: { noteId?: string }) {
-  const router = useRouter();
-  const queryClient = useQueryClient();
+  const [createdId, setCreatedId] = useState<string | null>(null);
+  const id = noteId ?? createdId ?? undefined;
 
   const noteQuery = useQuery({
-    queryKey: queryKeys.note(noteId ?? 'new'),
-    queryFn: ({ signal }) => getNote(noteId as string, signal),
-    enabled: Boolean(noteId),
+    queryKey: queryKeys.note(id ?? 'new'),
+    queryFn: ({ signal }) => getNote(id as string, signal),
+    enabled: Boolean(id),
     retry: 1,
+    refetchOnWindowFocus: true,
+    refetchInterval: (query) => (query.state.data?.status === 'PENDING_REVIEW' ? 20_000 : false),
   });
 
-  const [title, setTitle] = useState('');
-  const [content, setContent] = useState('');
-  const [category, setCategory] = useState<NoteCategory>('DAILY');
-  const [initial, setInitial] = useState<Snapshot>({ title: '', content: '', category: 'DAILY' });
-  const [titleError, setTitleError] = useState<string | null>(null);
-  const [contentError, setContentError] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [leaveOpen, setLeaveOpen] = useState(false);
-  const initializedRef = useRef<string | null>(null);
+  const onCreated = useCallback((note: NoteDto) => {
+    setCreatedId(note.id);
+    // Same screen, real address: a reload or a shared link opens this note.
+    window.history.replaceState(null, '', `/dashboard/notes/${note.id}/edit`);
+  }, []);
 
-  const note = noteQuery.data;
-  const status = note?.status;
-  const latestReview = note?.reviews.at(-1);
+  if (noteId && noteQuery.isPending) return <ComposerSkeleton />;
 
-  useEffect(() => {
-    if (!note) return;
-    if (initializedRef.current === note.id) return;
-    initializedRef.current = note.id;
-    const snapshot: Snapshot = {
-      title: note.title,
-      content: note.content,
-      category: note.category,
-    };
-    setTitle(snapshot.title);
-    setContent(snapshot.content);
-    setCategory(snapshot.category);
-    setInitial(snapshot);
-  }, [note]);
-
-  const isDirty =
-    title !== initial.title || content !== initial.content || category !== initial.category;
-
-  useEffect(() => {
-    if (!isDirty) return;
-    const handler = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', handler);
-    return () => window.removeEventListener('beforeunload', handler);
-  }, [isDirty]);
-
-  const saveMutation = useMutation({
-    mutationFn: async (intent: 'draft' | 'queue'): Promise<SaveResult> => {
-      const payload = { title: title.trim(), content, category };
-      const saved = noteId ? await updateNote(noteId, payload) : await createNote(payload);
-
-      let queueNotice: ApiNotice | undefined;
-      let queueError: string | undefined;
-      if (intent === 'queue') {
-        try {
-          queueNotice = await queueNote(saved.note.id);
-        } catch (error) {
-          queueError = errorMessage(error);
-        }
-      }
-      return {
-        note: saved.note,
-        saveNotice: saved.notice,
-        queueNotice,
-        queueError,
-        queued: intent === 'queue',
-      };
-    },
-    onSuccess: ({ note: saved, saveNotice, queueNotice, queueError, queued }) => {
-      queryClient.setQueryData(queryKeys.note(saved.id), saved);
-      void queryClient.invalidateQueries({ queryKey: ['notes'] });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.queue });
-
-      const snapshot: Snapshot = {
-        title: saved.title,
-        content: saved.content,
-        category: saved.category,
-      };
-      setTitle(saved.title);
-      setContent(saved.content);
-      setCategory(saved.category);
-      setInitial(snapshot);
-
-      if (queueNotice?.text) toast.success(queueNotice.text);
-      else if (saveNotice?.text) toast.success(saveNotice.text);
-      else toast.success('Saved. Your words are safe.');
-
-      if (queueError) {
-        toast.error(queueError);
-        if (!noteId) router.replace(`/dashboard/notes/${saved.id}/edit`);
-        return;
-      }
-
-      if (queued) {
-        router.push('/dashboard/queue');
-        return;
-      }
-
-      if (!noteId) router.replace(`/dashboard/notes/${saved.id}/edit`);
-    },
-    onError: (error) => {
-      const message = errorMessage(error);
-      setFormError(message);
-      toast.error(message);
-    },
-  });
-
-  const handleSave = (intent: 'draft' | 'queue') => {
-    setTitleError(null);
-    setContentError(null);
-    setFormError(null);
-
-    if (!hasContent(content)) {
-      setContentError('Write something first. Even one sentence is enough.');
-      return;
-    }
-
-    const parsed = createNoteSchema.safeParse({ title: title.trim(), content, category });
-    if (!parsed.success) {
-      const flat = parsed.error.flatten().fieldErrors;
-      setTitleError(flat.title?.[0] ?? null);
-      setContentError(flat.content?.[0] ?? null);
-      return;
-    }
-
-    saveMutation.mutate(intent);
-  };
-
-  const handleBack = () => {
-    if (isDirty) setLeaveOpen(true);
-    else router.push('/dashboard');
-  };
-
-  if (noteId && noteQuery.isPending) {
+  if (noteId && noteQuery.isError && !noteQuery.data) {
     return (
-      <div className="space-y-5" aria-busy="true">
-        <Skeleton className="h-9 w-40" />
-        <Skeleton className="h-14 w-3/4" />
-        <Skeleton className="h-8 w-64" />
-        <Skeleton className="h-[28rem] w-full" />
-      </div>
-    );
-  }
-
-  if (noteId && noteQuery.isError) {
-    return (
-      <div className="space-y-4">
-        <Button variant="ghost" onClick={handleBack}>
-          <ArrowLeft className="size-4" aria-hidden="true" />
-          Back to your desk
+      <div className="mx-auto w-full max-w-4xl space-y-4">
+        <Button asChild variant="ghost">
+          <Link href="/dashboard">
+            <ArrowLeft aria-hidden="true" />
+            Back to your desk
+          </Link>
         </Button>
         <QueryError error={noteQuery.error} onRetry={() => void noteQuery.refetch()} />
       </div>
     );
   }
 
-  const queueBlockedReason =
-    status === 'QUEUED'
-      ? 'This note is already in the waiting room.'
-      : status === 'PUBLISHING'
-        ? 'This note is on its way out right now.'
-        : status === 'PENDING_REVIEW'
-          ? 'This note is with a reviewer. You will hear back soon.'
-          : status === 'PUBLISHED'
-            ? 'This note is live. Changes you save go out with it.'
-            : null;
-  const failure =
-    status === 'FAILED' && note?.lastErrorCode
-      ? describeMediaErrorParts(note.lastErrorCode)
-      : null;
-  const canQueue = !queueBlockedReason && (!status || QUEUEABLE.includes(status));
+  return (
+    <MotionConfig reducedMotion="user">
+      <Composer key={noteId ?? 'new'} note={noteQuery.data} onCreated={onCreated} />
+    </MotionConfig>
+  );
+}
+
+function usePreviewPreference(): [boolean, (value: boolean) => void] {
+  const [value, setValue] = useState(true);
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem(PREVIEW_PREF_KEY);
+      if (stored !== null) setValue(stored === '1');
+    } catch {
+      // Storage can be blocked; the default is fine.
+    }
+  }, []);
+  const update = useCallback((next: boolean) => {
+    setValue(next);
+    try {
+      window.localStorage.setItem(PREVIEW_PREF_KEY, next ? '1' : '0');
+    } catch {
+      // Ignore: the choice still holds for this visit.
+    }
+  }, []);
+  return [value, update];
+}
+
+function Composer({
+  note,
+  onCreated,
+}: {
+  note?: NoteDto;
+  onCreated: (note: NoteDto) => void;
+}) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const noteId = note?.id;
+  const statusId = useId();
+  const sendReasonId = useId();
+  const focusEditor = useRef<(() => void) | null>(null);
+
+  const [title, setTitle] = useState(note?.title ?? '');
+  const [content, setContent] = useState(note?.content ?? '');
+  const [category, setCategory] = useState<NoteCategory>(note?.category ?? 'DAILY');
+  const [baseline, setBaseline] = useState<Snapshot>(() => ({
+    title: note?.title ?? '',
+    content: note?.content ?? '',
+    category: note?.category ?? 'DAILY',
+  }));
+  const [titleError, setTitleError] = useState<string | null>(null);
+  const [contentError, setContentError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [leaveHref, setLeaveHref] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState<PreviewMode>('article');
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sidePreview, setSidePreview] = usePreviewPreference();
+  const [today, setToday] = useState<string | null>(null);
+  const wide = useMediaQuery(WIDE_QUERY);
+
+  useEffect(() => setToday(new Date().toISOString()), []);
+  useEffect(() => {
+    if (wide) setSheetOpen(false);
+  }, [wide]);
+
+  const staged = useStagedImages();
+  const attachmentsQuery = useQuery({
+    queryKey: attachmentsKey(noteId ?? 'new'),
+    queryFn: ({ signal }) => getNoteAttachments(noteId as string, signal),
+    enabled: Boolean(noteId),
+  });
+  const attachments = attachmentsQuery.data ?? note?.attachments ?? [];
+
+  const lock = note ? resolveLock(note) : { locked: false, reason: null };
+  const status = note?.status ?? null;
+  const dirty =
+    title.trim() !== baseline.title.trim() ||
+    content !== baseline.content ||
+    category !== baseline.category;
+  const bodyHasText = hasText(content);
+
+  /* ---------------------------------------------------------------- writes */
+
+  const handleWriteError = useCallback(
+    (error: unknown) => {
+      if (isApiError(error) && (error.code === 'NOTE_IN_REVIEW' || error.code === 'NOTE_LOCKED')) {
+        // Lock at once; the refetch brings the exact reason. The lock effect below tells the writer.
+        if (noteId) {
+          queryClient.setQueryData<NoteDto>(queryKeys.note(noteId), (previous) =>
+            previous
+              ? {
+                  ...previous,
+                  editable: false,
+                  lockReason:
+                    error.code === 'NOTE_IN_REVIEW'
+                      ? 'IN_REVIEW'
+                      : (previous.lockReason ?? reasonFromStatus(previous)),
+                }
+              : previous,
+          );
+          void queryClient.invalidateQueries({ queryKey: queryKeys.note(noteId) });
+        }
+        return;
+      }
+      if (isApiError(error) && error.code === 'USER_BANNED') {
+        // The account banner explains the rest.
+        toast.error(error.userMessage, { description: error.hint });
+        return;
+      }
+      const fields = fieldErrorsFrom(error);
+      if (fields) {
+        setTitleError(fields.fieldErrors.title?.[0] ?? null);
+        setContentError(fields.fieldErrors.content?.[0] ?? null);
+      }
+      const message = errorMessage(error);
+      setFormError(message);
+      toast.error(message, { description: errorHint(error) });
+    },
+    [noteId, queryClient],
+  );
+
+  const markStale = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['notes', 'mine'], refetchType: 'none' });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.queue });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.dashboardOverview });
+  }, [queryClient]);
+
+  const saveMutation = useMutation({
+    mutationFn: (payload: Snapshot) =>
+      noteId ? updateNote(noteId, payload) : createNote(payload),
+    onSuccess: ({ note: saved, notice }, payload) => {
+      queryClient.setQueryData(queryKeys.note(saved.id), saved);
+      markStale();
+      // What was sent is now the saved version; anything typed since stays unsaved.
+      setBaseline(payload);
+      if (noteId) {
+        toast.success(notice?.text ?? 'Changes saved.');
+      } else {
+        toast.success(notice?.text ?? 'Draft saved.', {
+          description: 'Images are open now, if you want to add some.',
+        });
+        onCreated(saved);
+      }
+    },
+    onError: handleWriteError,
+  });
+
+  const queueMutation = useMutation({
+    mutationFn: () => queueNote(noteId as string),
+    onSuccess: (notice) => {
+      markStale();
+      void queryClient.invalidateQueries({ queryKey: ['notes'] });
+      toast.success(notice?.text ?? 'Added to the waiting room.');
+      router.push('/dashboard/queue');
+    },
+    onError: handleWriteError,
+  });
+
+  /* ------------------------------------------------------------ gates */
+
+  const facts: ComposerFacts = {
+    hasId: Boolean(noteId),
+    status,
+    title,
+    hasBody: bodyHasText,
+    dirty,
+    saving: saveMutation.isPending,
+    savedImages: attachments.length,
+    stagedImages: staged.items.length,
+    uploading: staged.busy,
+  };
+  const steps = deriveSteps(facts);
+  const save = saveGate(facts);
+  const send = sendGate(facts);
+  const images = imagesGate(facts);
+
+  const handleSave = useCallback(() => {
+    setTitleError(null);
+    setContentError(null);
+    setFormError(null);
+    if (!save.enabled) return;
+    const payload: Snapshot = { title: title.trim(), content, category };
+    const parsed = createNoteSchema.safeParse(payload);
+    if (!parsed.success) {
+      const flat = parsed.error.flatten().fieldErrors;
+      setTitleError(flat.title?.[0] ?? null);
+      setContentError(flat.content?.[0] ?? null);
+      return;
+    }
+    saveMutation.mutate(payload);
+  }, [save.enabled, title, content, category, saveMutation]);
+
+  // Ctrl S or Cmd S saves while writing.
+  const saveRef = useRef(handleSave);
+  useEffect(() => {
+    saveRef.current = handleSave;
+  }, [handleSave]);
+  useEffect(() => {
+    if (lock.locked) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+      if (event.key.toLowerCase() !== 's') return;
+      event.preventDefault();
+      saveRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lock.locked]);
+
+  /* ------------------------------------------------- live lock handover */
+
+  const wasLocked = useRef(lock.locked);
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  const textRef = useRef({ title, content });
+  textRef.current = { title, content };
+  const { clear: clearStaged } = staged;
+
+  useEffect(() => {
+    if (lock.locked && !wasLocked.current) {
+      clearStaged();
+      const message = lockedWhileEditingMessage(lock.reason);
+      if (dirtyRef.current) {
+        toast.info(message, {
+          description: 'Your latest changes were not saved.',
+          duration: 12_000,
+          action: {
+            label: 'Copy my text',
+            onClick: () => {
+              const { title: lastTitle, content: lastContent } = textRef.current;
+              void navigator.clipboard
+                ?.writeText(`${lastTitle.trim()}\n\n${htmlToText(lastContent)}`)
+                .then(() => toast.success('Copied. Paste it wherever you like.'))
+                .catch(() => toast.error('Copying did not work in this browser.'));
+            },
+          },
+        });
+      } else {
+        toast.info(message);
+      }
+    }
+    wasLocked.current = lock.locked;
+  }, [lock.locked, lock.reason, clearStaged]);
+
+  /* -------------------------------------------------------- leave guard */
+
+  useLeaveGuard(!lock.locked && (dirty || staged.items.length > 0), setLeaveHref);
+
+  /* ------------------------------------------------------------ preview */
+
+  const previewTitle = useDeferredValue(title);
+  const previewContent = useDeferredValue(content);
+  const authorName = note?.author.name ?? user?.name ?? 'You';
+  const previewDate = note?.publishedAt ?? today ?? note?.createdAt ?? null;
+  const excerpt = toExcerpt(previewContent);
+  const previewImages: GalleryImage[] = [
+    ...attachments,
+    ...staged.items.map((item, index) => ({
+      id: item.localId,
+      url: item.previewUrl,
+      originalName: item.name,
+      position: 1000 + index,
+    })),
+  ];
+  const article: PreviewArticle = {
+    title: previewTitle,
+    content: previewContent,
+    category,
+    authorName,
+    date: previewDate,
+    excerpt,
+    images: previewImages,
+  };
+  const card: NoteSummaryDto = {
+    id: note?.id ?? 'preview',
+    title: previewTitle.trim() || 'Your title',
+    excerpt,
+    category,
+    status: note?.status ?? 'DRAFT',
+    queuePosition: null,
+    publishedAt: note?.publishedAt ?? today,
+    createdAt: note?.createdAt ?? today ?? new Date(0).toISOString(),
+    updatedAt: note?.updatedAt ?? today ?? new Date(0).toISOString(),
+    author: { id: note?.author.id ?? user?.id ?? 'me', name: authorName },
+    hiddenAt: null,
+    hiddenReason: null,
+    likeCount: note?.likeCount ?? 0,
+    commentCount: note?.commentCount ?? 0,
+    shareCount: note?.shareCount ?? 0,
+    lastErrorCode: null,
+    attachmentCount: previewImages.length,
+    editable: true,
+    lockReason: null,
+    reviewStartedAt: null,
+  };
+  const previewEmpty = !previewTitle.trim() && !hasText(previewContent);
+
+  if (note && lock.locked) {
+    return (
+      <LockedNoteView
+        note={note}
+        reason={lock.reason}
+        attachments={attachments}
+        article={{ ...article, title: note.title, content: note.content, category: note.category, excerpt: note.excerpt, images: attachments }}
+        card={{ ...card, title: note.title, excerpt: note.excerpt, category: note.category }}
+      />
+    );
+  }
+
+  /* ------------------------------------------------------------- render */
+
+  const sideOpen = wide && sidePreview;
   const words = wordCount(content);
-  const saveLabel = status && status !== 'DRAFT' ? 'Save changes' : 'Save draft';
+  const minutes = readingMinutes(words);
+  const failure =
+    status === 'FAILED' && note?.lastErrorCode ? describeMediaErrorParts(note.lastErrorCode) : null;
+  const showSaveReason = !save.enabled && dirty && !saveMutation.isPending;
+
+  const goToStep = (step: StepId) => {
+    const target = document.getElementById(SECTION_IDS[step]);
+    if (!target) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+    if (step === 'write') document.getElementById('note-title')?.focus({ preventScroll: true });
+  };
+
+  const togglePreview = () => {
+    if (wide) setSidePreview(!sidePreview);
+    else setSheetOpen(true);
+  };
+
+  const reveal = (index: number) => ({
+    initial: { opacity: 0, y: 12 },
+    animate: { opacity: 1, y: 0 },
+    transition: { duration: 0.3, delay: 0.05 * index, ease: [0.22, 1, 0.36, 1] as const },
+  });
 
   return (
-    <div>
-      <div className="flex flex-col gap-4 border-b border-border pb-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <Button variant="ghost" size="sm" onClick={handleBack}>
-              <ArrowLeft className="size-4" aria-hidden="true" />
-              Your desk
-            </Button>
-            {status && <StatusBadge status={status} hiddenAt={note?.hiddenAt} />}
-            {isDirty && (
-              <span className="inline-flex items-center gap-1.5 text-2xs text-muted-foreground">
-                <span className="size-1.5 rounded-full bg-signal" aria-hidden="true" />
-                Unsaved changes
-              </span>
-            )}
-          </div>
+    <div className={cn('mx-auto w-full', sideOpen ? 'max-w-none' : 'max-w-4xl')}>
+      <h1 className="sr-only">{noteId ? 'Edit your note' : 'Write a new note'}</h1>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setPreviewOpen((value) => !value)}
-              aria-pressed={previewOpen}
-            >
-              {previewOpen ? (
-                <EyeOff className="size-4" aria-hidden="true" />
-              ) : (
-                <Eye className="size-4" aria-hidden="true" />
-              )}
-              {previewOpen ? 'Hide preview' : 'Show preview'}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => handleSave('draft')}
-              disabled={saveMutation.isPending}
-            >
-              {saveMutation.isPending ? (
-                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Save className="size-4" aria-hidden="true" />
-              )}
-              {saveLabel}
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => handleSave('queue')}
-              disabled={saveMutation.isPending || !canQueue}
-              title={queueBlockedReason ?? 'Save, then let this note wait its turn.'}
-            >
-              <Hourglass className="size-4" aria-hidden="true" />
-              Add to the waiting room
-            </Button>
-          </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="ghost">
+            <Link href="/dashboard">
+              <ArrowLeft aria-hidden="true" />
+              Your desk
+            </Link>
+          </Button>
+          {status && <StatusBadge status={status} hiddenAt={note?.hiddenAt} />}
         </div>
-        {queueBlockedReason && (
-          <p className="text-xs text-muted-foreground">{queueBlockedReason}</p>
-        )}
+        <Button
+          variant="outline"
+          onClick={togglePreview}
+          aria-pressed={wide ? sidePreview : undefined}
+          aria-haspopup={wide ? undefined : 'dialog'}
+        >
+          {sideOpen ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+          {sideOpen ? 'Hide preview' : 'Preview'}
+        </Button>
       </div>
 
-      {note?.hiddenAt && (
+      <motion.div
+        {...reveal(0)}
+        className="mt-4 rounded-2xl border border-border/70 bg-card/60 px-2 py-2 sm:px-4"
+      >
+        <ComposerStepper steps={steps} onSelect={goToStep} />
+      </motion.div>
+
+      {status === 'PENDING_REVIEW' && (
         <div
           role="status"
-          className="mt-5 rounded-xl border border-border bg-muted/50 px-4 py-3 text-sm"
+          className="mt-4 flex items-start gap-3 rounded-2xl border border-brand/25 bg-brand-soft/40 px-4 py-3 text-sm"
         >
-          <p className="font-medium">A moderator took this note out of view.</p>
-          <p className="mt-1 text-muted-foreground">
-            {note.hiddenReason?.trim() ? note.hiddenReason : 'No reason was left.'}
+          <Hourglass className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />
+          <p>
+            <span className="font-medium">Waiting for review.</span>{' '}
+            <span className="text-muted-foreground">
+              You can still polish it until a moderator opens it.
+            </span>
           </p>
         </div>
       )}
@@ -331,7 +536,7 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
       {failure && (
         <div
           role="status"
-          className="mt-5 flex items-start gap-3 rounded-xl border border-signal/40 bg-signal-soft/50 px-4 py-3 text-sm"
+          className="mt-4 flex items-start gap-3 rounded-2xl border border-signal/40 bg-signal-soft/50 px-4 py-3 text-sm"
         >
           <AlertCircle className="mt-0.5 size-4 shrink-0 text-signal" aria-hidden="true" />
           <p>
@@ -344,159 +549,264 @@ export function NoteEditor({ noteId }: { noteId?: string }) {
       {formError && (
         <div
           role="alert"
-          className="mt-5 rounded-xl border border-destructive/35 bg-destructive/5 px-4 py-3 text-sm"
+          className="mt-4 flex items-start justify-between gap-3 rounded-2xl border border-destructive/35 bg-destructive/5 py-1 pl-4 pr-1 text-sm"
         >
-          {formError}
+          <p className="py-2">{formError}</p>
+          <button
+            type="button"
+            onClick={() => setFormError(null)}
+            aria-label="Dismiss this message"
+            className="grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
         </div>
       )}
 
-      {latestReview && (
-        <div
-          role="status"
-          className={cn(
-            'mt-5 rounded-xl border px-4 py-3',
-            latestReview.decision === 'DECLINED'
-              ? 'border-signal/40 bg-signal-soft/50'
-              : 'border-brand/30 bg-brand-soft/40',
-          )}
-        >
-          <p className="text-2xs font-medium uppercase tracking-[0.14em] text-muted-foreground">
-            {latestReview.decision === 'DECLINED'
-              ? 'Sent back by an editor'
-              : 'Approved by an editor'}
-            , {formatDateTime(latestReview.createdAt)}
-          </p>
-          <p className="mt-1.5 text-sm leading-relaxed">
-            {latestReview.message || 'No message was left with it.'}
-          </p>
-        </div>
-      )}
-
-      <div className={cn('mt-7 grid gap-8', previewOpen && 'xl:grid-cols-2')}>
-        <div className="min-w-0">
-          <div className="space-y-3">
-            <label htmlFor="note-title" className="sr-only">
-              Note title
-            </label>
-            <input
-              id="note-title"
-              name="title"
-              value={title}
-              onChange={(event) => {
-                setTitle(event.target.value);
-                if (titleError) setTitleError(null);
-              }}
-              maxLength={200}
-              placeholder="A working title…"
-              autoComplete="off"
-              aria-invalid={Boolean(titleError)}
-              aria-describedby={titleError ? 'note-title-error' : 'note-title-hint'}
-              className="w-full rounded-sm border-0 border-b border-transparent bg-transparent pb-2 font-serif text-3xl font-medium tracking-tight text-foreground placeholder:text-muted-foreground/50 focus-visible:border-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 sm:text-4xl lg:text-5xl"
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <p id="note-title-hint">A title between 3 and 200 characters.</p>
-              <p className="tabular">{title.length} / 200</p>
-            </div>
-            {titleError && (
-              <p id="note-title-error" role="alert" className="text-xs text-destructive">
-                {titleError}
-              </p>
-            )}
-          </div>
-
-          <div className="mt-6 flex flex-wrap items-center gap-3 border-y border-border py-3">
-            <div className="flex items-center gap-2">
-              <label htmlFor="note-category" className="text-xs font-medium text-muted-foreground">
-                Kind
-              </label>
-              <Select
-                value={category}
-                onValueChange={(value) => setCategory(value as NoteCategory)}
-                disabled={saveMutation.isPending}
-              >
-                <SelectTrigger id="note-category" className="h-9 w-[9.5rem] text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="DAILY">{categoryLongLabel('DAILY')}</SelectItem>
-                  <SelectItem value="LONG_TERM">{categoryLongLabel('LONG_TERM')}</SelectItem>
-                </SelectContent>
-              </Select>
+      <div
+        className={cn(
+          'mt-6 grid items-start gap-8',
+          sideOpen && 'grid-cols-[minmax(0,1fr)_minmax(0,1fr)]',
+        )}
+      >
+        <div className="min-w-0 space-y-6">
+          {/* Write */}
+          <motion.section
+            {...reveal(1)}
+            id={SECTION_IDS.write}
+            aria-labelledby="compose-write-title"
+            className="scroll-mt-28 rounded-[1.25rem] border border-border/80 bg-card shadow-paper"
+          >
+            <h2 id="compose-write-title" className="sr-only">
+              Write
+            </h2>
+            <div className="px-4 pt-6 sm:px-8 sm:pt-8">
+              <TitleField
+                value={title}
+                onChange={(value) => {
+                  setTitle(value);
+                  if (titleError) setTitleError(null);
+                }}
+                onEnter={() => focusEditor.current?.()}
+                error={titleError}
+              />
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <SegmentedControl
+                  label="Kind"
+                  value={category}
+                  onChange={(value) => setCategory(value)}
+                  options={KINDS}
+                  disabled={saveMutation.isPending}
+                />
+                <p className="text-xs text-muted-foreground">{KIND_HINTS[category]}</p>
+              </div>
             </div>
 
-            <div className="ml-auto flex flex-wrap items-center gap-4 text-2xs text-muted-foreground">
-              <span className="tabular">{words === 1 ? '1 word' : `${words} words`}</span>
-              <span className="tabular">about {readingMinutes(words)} min read</span>
-              {note?.updatedAt && (
-                <span className="hidden sm:inline">Saved {formatDateTime(note.updatedAt)}</span>
+            <div className="mt-6 px-2 sm:px-4">
+              <RichTextEditor
+                value={content}
+                onChange={(html) => {
+                  setContent(html);
+                  if (contentError) setContentError(null);
+                }}
+                ariaLabel="Note content"
+                focusRef={focusEditor}
+                toolbarClassName="top-[4.5rem] lg:top-4"
+              />
+              {contentError && (
+                <p role="alert" className="mx-auto mb-3 max-w-prose px-3 text-xs font-medium text-destructive">
+                  {contentError}
+                </p>
               )}
             </div>
-          </div>
 
-          <div className="mt-5">
-            <RichTextEditor
-              value={content}
-              onChange={(html) => {
-                setContent(html);
-                if (contentError) setContentError(null);
-              }}
-              ariaLabel="Note content"
-            />
-            {contentError && (
-              <p role="alert" className="mt-2 text-xs font-medium text-destructive">
-                {contentError}
-              </p>
-            )}
-          </div>
+            <footer className="sticky bottom-0 z-10 rounded-b-[1.25rem] border-t border-border/70 bg-card/95 px-4 py-3 backdrop-blur-md supports-[backdrop-filter]:bg-card/85 sm:px-8">
+              <div className="flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <SaveState
+                    saving={saveMutation.isPending}
+                    dirty={dirty}
+                    savedAt={noteId ? (note?.updatedAt ?? null) : null}
+                  />
+                  <p className="mt-0.5 flex flex-wrap gap-x-3 text-2xs tabular-nums text-muted-foreground">
+                    <span>{words === 1 ? '1 word' : `${words} words`}</span>
+                    <span>{minutes === 0 ? 'Under a minute to read' : `${minutes} min read`}</span>
+                  </p>
+                </div>
+                <GatedButton
+                  gate={save}
+                  pending={saveMutation.isPending}
+                  pendingLabel="Saving…"
+                  onClick={handleSave}
+                  describedBy={showSaveReason ? statusId : undefined}
+                  hint="Ctrl S saves too."
+                  icon={<Save aria-hidden="true" />}
+                >
+                  {status && status !== 'DRAFT' ? 'Save changes' : 'Save draft'}
+                </GatedButton>
+              </div>
+              {showSaveReason && (
+                <p id={statusId} className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Info className="size-3.5 shrink-0" aria-hidden="true" />
+                  {save.reason}
+                </p>
+              )}
+            </footer>
+          </motion.section>
 
-          <div className="mt-6 flex flex-col gap-2 border-t border-border pt-4 text-2xs leading-relaxed text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-            <p className="flex items-center gap-1.5">
-              <Sparkles className="size-3 text-brand" aria-hidden="true" />
-              Formatting stays clean, and links open in a new tab.
-            </p>
-            <p>
-              Ready notes wait their turn in the{' '}
-              <Link href="/dashboard/queue" className="text-brand underline underline-offset-4">
-                waiting room
-              </Link>
-              , then go out one by one.
-            </p>
-          </div>
-
-          <div className="mt-8">
+          {/* Images */}
+          <motion.div {...reveal(2)}>
             <NoteImages
               noteId={noteId}
-              status={status}
-              onSaveFirst={() => handleSave('draft')}
-              saving={saveMutation.isPending}
+              gate={images}
+              attachments={attachments}
+              loading={Boolean(noteId) && attachmentsQuery.isPending && !note?.attachments}
+              staged={staged}
+              max={MAX_NOTE_IMAGES}
+              onWriteError={handleWriteError}
             />
-          </div>
+          </motion.div>
+
+          {/* Send */}
+          <motion.section
+            {...reveal(3)}
+            id={SECTION_IDS.send}
+            aria-labelledby="compose-send-title"
+            className={cn(
+              'scroll-mt-28 rounded-2xl border p-5 transition-colors duration-300 sm:p-6',
+              send.enabled
+                ? 'border-brand/30 bg-brand-soft/30 shadow-soft'
+                : 'border-border/80 bg-card/50',
+            )}
+          >
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <h2 id="compose-send-title" className="font-serif text-xl font-medium tracking-tight">
+                  Send
+                </h2>
+                <p className="mt-1 max-w-md text-sm leading-relaxed text-muted-foreground">
+                  Your note waits its turn in the{' '}
+                  <Link
+                    href="/dashboard/queue"
+                    className="text-brand underline decoration-brand/40 underline-offset-4 hover:decoration-brand"
+                  >
+                    waiting room
+                  </Link>
+                  . From there, notes go out one by one.
+                </p>
+              </div>
+              <GatedButton
+                gate={send}
+                pending={queueMutation.isPending}
+                pendingLabel="Adding…"
+                onClick={() => queueMutation.mutate()}
+                describedBy={send.enabled ? undefined : sendReasonId}
+                hint="It joins the waiting room. You can still take it out there."
+                icon={<Hourglass aria-hidden="true" />}
+              >
+                Add to the waiting room
+              </GatedButton>
+            </div>
+            {!send.enabled && send.reason && (
+              <p id={sendReasonId} className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Info className="size-3.5 shrink-0" aria-hidden="true" />
+                {send.reason}
+              </p>
+            )}
+          </motion.section>
         </div>
 
-        {previewOpen && (
-          <aside aria-label="Reading preview" className="min-w-0 xl:sticky xl:top-6 xl:self-start">
-            <div className="mb-3 flex items-center justify-between">
-              <p className="text-xs font-medium text-muted-foreground">Reading preview</p>
-              <span className="text-2xs text-muted-foreground">Live</span>
-            </div>
-            <ReadingPreview content={content} />
+        {sideOpen && (
+          <aside
+            aria-labelledby="composer-preview-title"
+            className="sticky top-6 max-h-[calc(100dvh-3rem)] min-w-0 overflow-y-auto overscroll-contain rounded-2xl pr-1 scroll-slim"
+          >
+            <NotePreview
+              mode={previewMode}
+              onModeChange={setPreviewMode}
+              article={article}
+              card={card}
+              empty={previewEmpty}
+              headingId="composer-preview"
+              heading={
+                <h2 id="composer-preview-title" className="font-serif text-lg font-medium">
+                  Preview
+                </h2>
+              }
+              headerAside={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setSidePreview(false)}
+                  aria-label="Hide preview"
+                >
+                  <X aria-hidden="true" />
+                </Button>
+              }
+            />
           </aside>
         )}
       </div>
 
+      <Sheet open={sheetOpen && !wide} onOpenChange={setSheetOpen}>
+        <SheetContent
+          side="right"
+          className="w-full max-w-full gap-4 p-4 sm:w-[min(46rem,92vw)] sm:max-w-none sm:p-6 motion-reduce:animate-none"
+        >
+          <SheetDescription className="sr-only">
+            How your note will look to readers. It updates as you write.
+          </SheetDescription>
+          <div className="pr-10">
+            <NotePreview
+              mode={previewMode}
+              onModeChange={setPreviewMode}
+              article={article}
+              card={card}
+              empty={previewEmpty}
+              headingId="sheet-preview"
+              heading={<SheetTitle className="text-xl">Preview</SheetTitle>}
+            />
+          </div>
+        </SheetContent>
+      </Sheet>
+
       <ConfirmDialog
-        open={leaveOpen}
-        onOpenChange={setLeaveOpen}
+        open={leaveHref !== null}
+        onOpenChange={(open) => !open && setLeaveHref(null)}
         title="Leave without saving?"
-        description="The words you wrote since your last save will be let go. The saved version stays on your desk."
+        description={leaveCopy({ dirty, staged: staged.items.length })}
         confirmLabel="Leave anyway"
         cancelLabel="Keep writing"
         destructive
         onConfirm={() => {
-          setLeaveOpen(false);
-          router.push('/dashboard');
+          const href = leaveHref;
+          setLeaveHref(null);
+          if (href) router.push(href);
         }}
       />
+    </div>
+  );
+}
+
+function ComposerSkeleton() {
+  return (
+    <div className="mx-auto w-full max-w-4xl space-y-5" aria-busy="true" aria-label="Loading your note">
+      <div className="flex items-center justify-between">
+        <Skeleton className="h-11 w-32" />
+        <Skeleton className="h-11 w-28" />
+      </div>
+      <Skeleton className="h-24 w-full rounded-2xl" />
+      <div className="rounded-[1.25rem] border border-border/70 bg-card p-6 sm:p-8">
+        <Skeleton className="mx-auto h-20 w-full rounded-2xl" />
+        <Skeleton className="mt-5 h-11 w-64" />
+        <Skeleton className="mt-6 h-12 w-full rounded-xl" />
+        <div className="mx-auto mt-6 max-w-prose space-y-3">
+          {Array.from({ length: 6 }).map((_, index) => (
+            <Skeleton key={index} className={index % 3 === 2 ? 'h-4 w-3/4' : 'h-4 w-full'} />
+          ))}
+        </div>
+      </div>
+      <Skeleton className="h-32 w-full rounded-2xl" />
     </div>
   );
 }

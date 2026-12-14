@@ -36,6 +36,13 @@
       "when": 1796949032129,
       "tag": "0004_spotty_chameleon",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797220314724,
+      "tag": "0005_rare_cerebro",
+      "breakpoints": true
     }
   ]
 }

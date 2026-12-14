@@ -4,20 +4,18 @@ import { useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, BookX, CalendarDays, UserRound } from 'lucide-react';
+import { ArrowLeft, BookX, UserRound } from 'lucide-react';
 import { getPublicNote, isApiError } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
-import { formatCount, formatDate, readingMinutes, wordCount } from '@/lib/format';
-import { initials } from '@/lib/utils';
+import { formatCount, formatDate } from '@/lib/format';
 import { categoryLongLabel } from '@/lib/labels';
 import { fadeUpStagger, gsap, motionTokens, useMotion } from '@/lib/motion';
 import { SiteHeader } from '@/components/site-header';
 import { SiteFooter } from '@/components/site-footer';
-import { CategoryBadge } from '@/components/status-badge';
 import { LikeButton } from '@/components/notes/like-button';
 import { ShareDialog } from '@/components/notes/share-dialog';
 import { CommentsSection } from '@/components/notes/comments-section';
-import { NoteGallery } from '@/components/notes/note-gallery';
+import { NoteArticle } from '@/components/notes/note-article';
 import { HideNoteButton } from '@/components/moderation/hide-note-button';
 import { QueryError } from '@/components/query-error';
 import { Button } from '@/components/ui/button';
@@ -155,73 +153,29 @@ export default function NotePage() {
             </nav>
 
             <div className="mt-6 grid gap-12 lg:grid-cols-[minmax(0,1fr)_15rem] lg:gap-20">
-              <article ref={articleRef} aria-labelledby="note-title" className="min-w-0">
-                <header className="max-w-3xl">
-                  <div data-motion="head" className="flex flex-wrap items-center gap-2.5">
-                    <CategoryBadge category={note.category} />
-                    <span className="text-2xs text-muted-foreground">
-                      {readingMinutes(wordCount(note.content))} min read
-                    </span>
-                  </div>
-                  <h1
-                    id="note-title"
-                    data-motion="head"
-                    className="mt-5 font-serif text-display-md font-medium text-balance [overflow-wrap:anywhere]"
-                  >
-                    {note.title}
-                  </h1>
-                  {note.excerpt && (
-                    <p
-                      data-motion="head"
-                      className="mt-5 max-w-2xl font-serif text-lg italic leading-relaxed text-muted-foreground [overflow-wrap:anywhere] sm:text-xl"
-                    >
-                      {note.excerpt}
-                    </p>
-                  )}
-
-                  <span
-                    data-motion="rule"
-                    aria-hidden="true"
-                    className="mt-8 block h-px w-full bg-border"
-                  />
-                  <div
-                    data-motion="head"
-                    className="flex flex-wrap items-center gap-x-5 gap-y-3 pt-5 text-sm"
-                  >
-                    <span className="inline-flex min-w-0 max-w-full items-center gap-2.5">
-                      <span
-                        className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-soft text-2xs font-semibold text-brand ring-1 ring-brand/15"
-                        aria-hidden="true"
-                      >
-                        {initials(note.author.name)}
-                      </span>
-                      <span className="min-w-0 truncate font-medium">{note.author.name}</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                      <CalendarDays className="size-3.5" aria-hidden="true" />
-                      <time dateTime={note.publishedAt ?? note.createdAt}>
-                        {formatDate(note.publishedAt ?? note.createdAt)}
-                      </time>
-                    </span>
-                  </div>
-                </header>
-
-                <div
-                  data-motion="body"
-                  className="mt-6 flex flex-wrap items-center gap-2 rounded-2xl border border-border/70 bg-card/60 p-2 sm:inline-flex"
-                >
-                  <LikeButton noteId={note.id} initialCount={note.likeCount} />
-                  <ShareDialog noteId={note.id} title={note.title} initialCount={note.shareCount} />
-                  <HideNoteButton noteId={note.id} title={note.title} />
-                </div>
-
-                <div
-                  data-motion="body"
-                  className="prose-note mt-10 max-w-prose"
-                  dangerouslySetInnerHTML={{ __html: note.content }}
-                />
-                <NoteGallery images={note.attachments} title={note.title} />
-
+              <NoteArticle
+                ref={articleRef}
+                headingId="note-title"
+                headingLevel={1}
+                title={note.title}
+                content={note.content}
+                category={note.category}
+                authorName={note.author.name}
+                date={note.publishedAt ?? note.createdAt}
+                excerpt={note.excerpt}
+                images={note.attachments}
+                actions={
+                  <>
+                    <LikeButton noteId={note.id} initialCount={note.likeCount} />
+                    <ShareDialog
+                      noteId={note.id}
+                      title={note.title}
+                      initialCount={note.shareCount}
+                    />
+                    <HideNoteButton noteId={note.id} title={note.title} />
+                  </>
+                }
+              >
                 <div className="mt-14 flex max-w-prose flex-col gap-3 border-t border-border pt-6 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
                   <p className="min-w-0 [overflow-wrap:anywhere]">
                     Written by{' '}
@@ -244,7 +198,7 @@ export default function NotePage() {
                     notePath={`/notes/${note.id}`}
                   />
                 </div>
-              </article>
+              </NoteArticle>
 
               <aside className="hidden lg:block" aria-label="Note details">
                 <div className="sticky top-24 space-y-6">

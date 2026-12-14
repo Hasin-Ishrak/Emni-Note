@@ -1,5 +1,18 @@
 import type { Config } from 'tailwindcss';
 import animate from 'tailwindcss-animate';
+import plugin from 'tailwindcss/plugin';
+
+/**
+ * `interactive:` applies a style only while the element can be used: not
+ * disabled, not aria-disabled, not loading. Buttons use it so a faded button
+ * never lifts or presses.
+ */
+const interactiveVariant = plugin(({ addVariant }) => {
+  addVariant(
+    'interactive',
+    '&:not(:disabled):not([aria-disabled="true"]):not([data-loading="true"])',
+  );
+});
 
 const config: Config = {
   darkMode: 'class',
@@ -61,6 +74,18 @@ const config: Config = {
           foreground: 'hsl(var(--signal-foreground))',
           soft: 'hsl(var(--signal-soft))',
         },
+        success: {
+          DEFAULT: 'hsl(var(--success))',
+          soft: 'hsl(var(--success-soft))',
+        },
+        chart: {
+          live: 'hsl(var(--chart-live))',
+          draft: 'hsl(var(--chart-draft))',
+          waiting: 'hsl(var(--chart-waiting))',
+          review: 'hsl(var(--chart-review))',
+          changes: 'hsl(var(--chart-changes))',
+          failed: 'hsl(var(--chart-failed))',
+        },
       },
       borderRadius: {
         lg: 'var(--radius)',
@@ -79,6 +104,11 @@ const config: Config = {
       },
       letterSpacing: {
         tightest: '-0.045em',
+      },
+      transitionTimingFunction: {
+        /** House ease: quick start, soft landing. Matches easings.out in lib/motion. */
+        out: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        spring: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
       },
       maxWidth: {
         prose: '68ch',
@@ -121,6 +151,31 @@ const config: Config = {
           from: { opacity: '0', transform: 'translateY(8px)' },
           to: { opacity: '1', transform: 'translateY(0)' },
         },
+        'fade-in': {
+          from: { opacity: '0' },
+          to: { opacity: '1' },
+        },
+        'skeleton-sweep': {
+          '0%': { backgroundPosition: '200% 0' },
+          '100%': { backgroundPosition: '-200% 0' },
+        },
+        'bell-ring': {
+          '0%, 100%': { transform: 'rotate(0deg)' },
+          '15%': { transform: 'rotate(16deg)' },
+          '30%': { transform: 'rotate(-14deg)' },
+          '45%': { transform: 'rotate(10deg)' },
+          '60%': { transform: 'rotate(-6deg)' },
+          '75%': { transform: 'rotate(3deg)' },
+        },
+        'badge-pop': {
+          '0%': { transform: 'scale(0.4)', opacity: '0' },
+          '60%': { transform: 'scale(1.18)', opacity: '1' },
+          '100%': { transform: 'scale(1)', opacity: '1' },
+        },
+        'dot-breathe': {
+          '0%, 100%': { transform: 'scale(1)', opacity: '0.55' },
+          '50%': { transform: 'scale(1.9)', opacity: '0' },
+        },
       },
       animation: {
         'accordion-down': 'accordion-down 0.2s ease-out',
@@ -129,11 +184,16 @@ const config: Config = {
         'sheet-in': 'sheet-in 0.28s cubic-bezier(0.22, 1, 0.36, 1)',
         'rule-draw': 'rule-draw 0.6s cubic-bezier(0.22, 1, 0.36, 1) both',
         'soft-pulse': 'soft-pulse 1.8s ease-in-out infinite',
-        'fade-up': 'fade-up 0.5s cubic-bezier(0.22, 1, 0.36, 1) both',
+        'fade-up': 'fade-up 0.32s cubic-bezier(0.22, 1, 0.36, 1) both',
+        'fade-in': 'fade-in 0.2s ease-out both',
+        'skeleton-sweep': 'skeleton-sweep 1.6s ease-in-out infinite',
+        'bell-ring': 'bell-ring 0.7s cubic-bezier(0.36, 0.07, 0.19, 0.97) both',
+        'badge-pop': 'badge-pop 0.32s cubic-bezier(0.34, 1.56, 0.64, 1) both',
+        'dot-breathe': 'dot-breathe 2.4s ease-out infinite',
       },
     },
   },
-  plugins: [animate],
+  plugins: [animate, interactiveVariant],
 };
 
 export default config;

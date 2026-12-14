@@ -4,6 +4,7 @@ import Link from 'next/link';
 import type { MyNoteCountsDto, NoteStatus } from '@emni/shared';
 import { formatCount } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { CountUp } from '@/components/motion/count-up';
 import { Skeleton } from '@/components/ui/skeleton';
 
 /** Lower case nouns for the stat pills: "8 drafts", "1 needs changes". */
@@ -45,6 +46,16 @@ export function countPhrase(key: keyof typeof PILL_NOUNS, count: number): string
   return `${formatCount(count)} ${count === 1 ? one : many}`;
 }
 
+/** "8 drafts", with the number counting up. */
+function CountPhrase({ id, count }: { id: keyof typeof PILL_NOUNS; count: number }) {
+  const [one, many] = PILL_NOUNS[id];
+  return (
+    <span className="tabular">
+      <CountUp value={count} /> {count === 1 ? one : many}
+    </span>
+  );
+}
+
 /** "124 posts, 8 drafts, 3 did not send" as one sentence, for screen readers and summaries. */
 export function countsSentence(counts: MyNoteCountsDto): string {
   const parts = [countPhrase('TOTAL', counts.total)];
@@ -67,7 +78,7 @@ interface PostCountsProps {
 const pillClass =
   'inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
 
-/** Small stat pills: "124 posts · 8 drafts · 3 did not send". Each one filters the table. */
+/** Small stat pills: "124 posts", "8 drafts", "3 did not send". Each one filters the table. */
 export function PostCounts({
   counts,
   activeStatuses = [],
@@ -99,7 +110,7 @@ export function PostCounts({
             : 'border-border bg-card text-foreground hover:border-foreground/30',
         )}
       >
-        {countPhrase('TOTAL', counts.total)}
+        <CountPhrase id="TOTAL" count={counts.total} />
       </Link>
       {statuses.map((status) => {
         const active = activeStatuses.length === 1 && activeStatuses[0] === status;
@@ -116,7 +127,7 @@ export function PostCounts({
             )}
           >
             <span aria-hidden="true" className={cn('size-1.5 rounded-full', DOT[status])} />
-            <span className="tabular">{countPhrase(status, counts.byStatus[status] ?? 0)}</span>
+            <CountPhrase id={status} count={counts.byStatus[status] ?? 0} />
           </Link>
         );
       })}
@@ -132,7 +143,7 @@ export function PostCounts({
           )}
         >
           <span aria-hidden="true" className={cn('size-1.5 rounded-full', DOT.HIDDEN)} />
-          <span className="tabular">{countPhrase('HIDDEN', counts.hidden)}</span>
+          <CountPhrase id="HIDDEN" count={counts.hidden} />
         </Link>
       )}
     </nav>

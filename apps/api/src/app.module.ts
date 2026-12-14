@@ -10,6 +10,7 @@ import { ResponseInterceptor } from './common/interceptors/response.interceptor'
 import { AuthGuard } from './common/guards/auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { CsrfGuard } from './common/guards/csrf.guard';
+import { BanGuard } from './common/guards/ban.guard';
 import { TokenModule } from './common/security/token.module';
 import { RedisModule } from './common/redis/redis.module';
 import { DatabaseModule } from './database/database.module';
@@ -32,18 +33,23 @@ import { ModerationModule } from './modules/moderation/moderation.module';
 import { MediaModule } from './modules/media/media.module';
 import { AttachmentsModule } from './modules/attachments/attachments.module';
 import { AnnounceModule } from './modules/announce/announce.module';
+import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { validateEnv } from './common/config/env.validation';
 
 function redisConnection(url: string): {
   host: string;
   port: number;
   password?: string;
+  db: number;
   maxRetriesPerRequest: null;
 } {
   const parsed = new URL(url);
+  // Keep the db index from REDIS_URL (redis://host:port/1), so the queue lives beside the rest.
+  const db = Number(parsed.pathname.replace('/', '') || 0);
   return {
     host: parsed.hostname,
     port: Number(parsed.port || 6379),
+    db: Number.isInteger(db) && db >= 0 ? db : 0,
     ...(parsed.password ? { password: decodeURIComponent(parsed.password) } : {}),
     maxRetriesPerRequest: null,
   };
@@ -89,10 +95,13 @@ function redisConnection(url: string): {
     MediaModule,
     AttachmentsModule,
     AnnounceModule,
+    DashboardModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
+    // After the auth guard (it loads bannedAt): banned accounts may only read.
+    { provide: APP_GUARD, useClass: BanGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_GUARD, useClass: CsrfGuard },
     { provide: APP_INTERCEPTOR, useClass: ResponseInterceptor },

@@ -6,11 +6,13 @@ import type { ColumnDef } from '@tanstack/react-table';
 import {
   BadgeCheck,
   MoreHorizontal,
+  ShieldBan,
   ShieldCheck,
   ShieldOff,
   Sparkles,
   Trash2,
   UserCog,
+  UserRoundCheck,
   Users,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -26,6 +28,7 @@ import {
 } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { formatDate } from '@/lib/format';
+import { queryKeys } from '@/lib/query-keys';
 import { roleLabel, TRUST_LABELS } from '@/lib/labels';
 import { initials } from '@/lib/utils';
 import {
@@ -41,6 +44,11 @@ import {
 import { PageHeader } from '@/components/page-header';
 import { QueryError } from '@/components/query-error';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { BanDialog } from '@/components/moderation/ban-dialog';
+import { banBlockReason, type BanActor } from '@/components/moderation/ban-rules';
+import { BanStatus } from '@/components/moderation/ban-status';
+import { RowReveal, TableTotal } from '@/components/moderation/table-motion';
+import type { BanTarget } from '@/components/moderation/use-ban-actions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -72,10 +80,11 @@ const ROLE_HINTS: Record<UserRole, string> = {
 };
 
 interface RowActions {
-  meId: string | null;
+  me: BanActor | null;
   onRole: (user: PublicUserDto) => void;
   onTrust: (user: PublicUserDto) => void;
   onDelete: (user: PublicUserDto) => void;
+  onBan: (user: PublicUserDto) => void;
 }
 
 function TrustCell({ user }: { user: PublicUserDto }) {
@@ -119,7 +128,7 @@ function buildColumns(actions: RowActions): ColumnDef<PublicUserDto, unknown>[] 
             </span>
             <div className="min-w-0">
               <DataTableTruncate text={user.name} maxWidth="14rem" className="font-medium" />
-              {user.id === actions.meId && (
+              {user.id === actions.me?.id && (
                 <span className="text-2xs text-muted-foreground">This is you</span>
               )}
             </div>
@@ -179,6 +188,31 @@ function buildColumns(actions: RowActions): ColumnDef<PublicUserDto, unknown>[] 
       ),
     },
     {
+      id: 'bannedAt',
+      accessorFn: (user) => user.bannedAt,
+      header: ({ column }) => <DataTableColumnHeader column={column} title="Banned" />,
+      enableSorting: false,
+      meta: { label: 'Banned' },
+      cell: ({ row }) => <BanStatus user={row.original} />,
+    },
+    {
+      // Filter only: banned or active. Never shown as a column.
+      id: 'banned',
+      accessorFn: (user) => (user.bannedAt ? 'true' : 'false'),
+      enableSorting: false,
+      enableHiding: false,
+      header: () => null,
+      cell: () => null,
+      meta: {
+        label: 'Banned',
+        variant: 'select',
+        options: [
+          { value: 'false', label: 'Active' },
+          { value: 'true', label: 'Banned' },
+        ],
+      },
+    },
+    {
       id: 'actions',
       enableSorting: false,
       enableHiding: false,
@@ -186,8 +220,10 @@ function buildColumns(actions: RowActions): ColumnDef<PublicUserDto, unknown>[] 
       header: () => <span className="sr-only">Actions</span>,
       cell: ({ row }) => {
         const user = row.original;
-        const isMe = user.id === actions.meId;
+        const isMe = user.id === actions.me?.id;
         const canTrust = user.role === 'AUTHOR';
+        const banned = Boolean(user.bannedAt);
+        const banBlocked = banBlockReason(actions.me, user);
         return (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -212,6 +248,25 @@ function buildColumns(actions: RowActions): ColumnDef<PublicUserDto, unknown>[] 
                   {user.trusted ? 'Untrust' : 'Trust'}
                 </DropdownMenuItem>
               )}
+              <DropdownMenuItem
+                disabled={Boolean(banBlocked)}
+                onSelect={() => actions.onBan(user)}
+                className={
+                  banned ? 'items-start' : 'items-start text-destructive focus:text-destructive'
+                }
+              >
+                {banned ? (
+                  <UserRoundCheck className="mt-0.5 size-4" aria-hidden="true" />
+                ) : (
+                  <ShieldBan className="mt-0.5 size-4" aria-hidden="true" />
+                )}
+                <span className="flex min-w-0 flex-col">
+                  <span>{banned ? 'Unban' : 'Ban'}</span>
+                  {banBlocked && (
+                    <span className="text-2xs font-normal text-muted-foreground">{banBlocked}</span>
+                  )}
+                </span>
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 disabled={isMe}
@@ -276,10 +331,14 @@ function UsersTable() {
   const { user: me } = useAuth();
   const [roleTarget, setRoleTarget] = useState<PublicUserDto | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PublicUserDto | null>(null);
+  const [banTarget, setBanTarget] = useState<BanTarget | null>(null);
+  const [banOpen, setBanOpen] = useState(false);
 
   const onSettled = () => {
     void queryClient.invalidateQueries({ queryKey: ['users'] });
+    void queryClient.invalidateQueries({ queryKey: ['moderation', 'users'] });
     void queryClient.invalidateQueries({ queryKey: ['audit'] });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.dashboardOverview });
   };
   const onError = (error: unknown) => {
     if (isAbortError(error)) return;
@@ -321,16 +380,23 @@ function UsersTable() {
   });
 
   const { mutate: toggleTrust } = trustMutation;
-  const meId = me?.id ?? null;
+  const actor = useMemo<BanActor | null>(
+    () => (me ? { id: me.id, role: me.role, bannedAt: me.bannedAt } : null),
+    [me],
+  );
   const columns = useMemo(
     () =>
       buildColumns({
-        meId,
+        me: actor,
         onRole: setRoleTarget,
         onTrust: (user) => toggleTrust(user),
         onDelete: setDeleteTarget,
+        onBan: (user) => {
+          setBanTarget(user);
+          setBanOpen(true);
+        },
       }),
-    [meId, toggleTrust],
+    [actor, toggleTrust],
   );
 
   const query = useDataTableQuery({ columns, defaultSorting: DEFAULT_SORTING });
@@ -339,12 +405,14 @@ function UsersTable() {
     queryFn: ({ signal }) => getUsersPage(toApiParams(query), signal),
     placeholderData: keepPreviousData,
   });
+  const rows = list.data?.data ?? [];
   const { table } = useDataTable({
     columns,
     defaultSorting: DEFAULT_SORTING,
-    data: list.data?.data ?? [],
+    data: rows,
     pageInfo: list.data?.pageInfo,
     enableRowSelection: false,
+    initialColumnVisibility: { banned: false },
     getRowId: (row) => row.id,
   });
 
@@ -352,25 +420,33 @@ function UsersTable() {
     return <QueryError error={list.error} onRetry={() => void list.refetch()} />;
   }
   if (list.isPending) {
-    return <DataTableSkeleton columnCount={columns.length} filterCount={2} />;
+    return <DataTableSkeleton columnCount={columns.length - 1} filterCount={3} />;
   }
 
   return (
     <>
-      <DataTable
-        table={table}
-        isFetching={list.isFetching}
-        noun={['person', 'people']}
-        empty={
-          <div className="mx-auto max-w-sm space-y-1">
-            <Users className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
-            <p className="font-serif text-lg font-medium">No one matches.</p>
-            <p className="text-sm text-muted-foreground">Try another name, or clear the filters.</p>
-          </div>
-        }
-      >
-        <DataTableToolbar table={table} searchPlaceholder="Search by name or email…" />
-      </DataTable>
+      <RowReveal rowsKey={rows.map((row) => row.id).join()}>
+        <DataTable
+          table={table}
+          isFetching={list.isFetching}
+          noun={['person', 'people']}
+          empty={
+            <div className="mx-auto max-w-sm space-y-1">
+              <Users className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
+              <p className="font-serif text-lg font-medium">No one matches.</p>
+              <p className="text-sm text-muted-foreground">
+                Try another name, or clear the filters.
+              </p>
+            </div>
+          }
+        >
+          <DataTableToolbar table={table} searchPlaceholder="Search by name or email…">
+            <TableTotal total={list.data?.pageInfo.total} noun={['person', 'people']} />
+          </DataTableToolbar>
+        </DataTable>
+      </RowReveal>
+
+      <BanDialog target={banTarget} open={banOpen} onOpenChange={setBanOpen} />
 
       <RoleDialog
         key={roleTarget?.id ?? 'none'}
@@ -417,7 +493,7 @@ export default function AdminUsersPage() {
       <PageHeader
         label="Administration"
         title="Users."
-        description="Everyone with a key to the desk. Change roles, grant trust, or close an account."
+        description="Everyone with a key to the desk. Change roles, grant trust, pause someone with a ban, or close an account."
       />
       <Suspense fallback={<Skeleton className="h-96 w-full rounded-xl" />}>
         <UsersTable />

@@ -27,6 +27,8 @@ export interface SendDeskProps {
   onRetry: (id: string) => void;
   /** Hide the whole desk (for example once the batch is finished). */
   onDismiss: () => void;
+  /** The account is banned: Retry is replaced by a short note. */
+  readOnly?: boolean;
   className?: string;
 }
 
@@ -35,7 +37,15 @@ export interface SendDeskProps {
  * post chips glide one by one into a little desk glyph. Expanded it lists every
  * note with its state, the reason for any failure, and Retry.
  */
-export function SendDesk({ items, open, onOpenChange, onRetry, onDismiss, className }: SendDeskProps) {
+export function SendDesk({
+  items,
+  open,
+  onOpenChange,
+  onRetry,
+  onDismiss,
+  readOnly = false,
+  className,
+}: SendDeskProps) {
   const reduceMotion = useReducedMotion() ?? false;
   const panelId = useId();
   const scope = useRef<HTMLDivElement>(null);
@@ -111,7 +121,15 @@ export function SendDesk({ items, open, onOpenChange, onRetry, onDismiss, classN
             {
               keyframes: [
                 { x: dx * 0.5, y: dy - 16, rotate: 8, duration: 0.26, ease: 'power1.out' },
-                { x: dx, y: dy + 2, rotate: 0, scale: 0.4, autoAlpha: 0, duration: 0.3, ease: 'power2.in' },
+                {
+                  x: dx,
+                  y: dy + 2,
+                  rotate: 0,
+                  scale: 0.4,
+                  autoAlpha: 0,
+                  duration: 0.3,
+                  ease: 'power2.in',
+                },
               ],
               onComplete: () => ghost.remove(),
             },
@@ -157,7 +175,9 @@ export function SendDesk({ items, open, onOpenChange, onRetry, onDismiss, classN
   useEffect(() => {
     if (!open || !focusId) return;
     const frame = requestAnimationFrame(() => {
-      const row = listRef.current?.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(focusId)}"]`);
+      const row = listRef.current?.querySelector<HTMLElement>(
+        `[data-row-id="${CSS.escape(focusId)}"]`,
+      );
       row?.scrollIntoView({ block: 'nearest' });
       row?.focus();
       setFocusId(null);
@@ -215,11 +235,15 @@ export function SendDesk({ items, open, onOpenChange, onRetry, onDismiss, classN
             <header className="flex items-start gap-3 border-b px-4 py-3">
               <div className="min-w-0 flex-1">
                 <p className="rule-label">Post all</p>
-                <p className="mt-0.5 font-serif text-lg leading-tight tracking-tight">{summary.line}</p>
+                <p className="mt-0.5 font-serif text-lg leading-tight tracking-tight">
+                  {summary.line}
+                </p>
                 {summary.total > 1 && (
                   <p className="mt-1 text-xs text-muted-foreground tabular">
                     {summary.done} of {summary.total} sent
-                    {summary.failed > 0 ? `, ${summary.failed} ${summary.failed === 1 ? 'needs' : 'need'} a look` : ''}
+                    {summary.failed > 0
+                      ? `, ${summary.failed} ${summary.failed === 1 ? 'needs' : 'need'} a look`
+                      : ''}
                   </p>
                 )}
               </div>
@@ -233,9 +257,13 @@ export function SendDesk({ items, open, onOpenChange, onRetry, onDismiss, classN
               </button>
             </header>
 
-            <ol ref={listRef} className="max-h-[min(60vh,26rem)] space-y-1 overflow-y-auto p-2" aria-label="Notes in this batch">
+            <ol
+              ref={listRef}
+              className="max-h-[min(60vh,26rem)] space-y-1 overflow-y-auto p-2"
+              aria-label="Notes in this batch"
+            >
               {items.map((item) => (
-                <SendDeskRow key={item.id} item={item} onRetry={onRetry} />
+                <SendDeskRow key={item.id} item={item} onRetry={onRetry} readOnly={readOnly} />
               ))}
             </ol>
           </motion.section>
@@ -248,7 +276,11 @@ export function SendDesk({ items, open, onOpenChange, onRetry, onDismiss, classN
         transition={{ duration: reduceMotion ? 0.12 : 0.35, ease: [0.22, 1, 0.36, 1] }}
         className="relative flex items-center gap-2 rounded-full border bg-popover/95 py-1.5 pl-3 pr-1.5 text-popover-foreground shadow-lift backdrop-blur supports-[backdrop-filter]:bg-popover/85"
       >
-        <div ref={ghostLayer} aria-hidden className="pointer-events-none absolute inset-0 overflow-visible" />
+        <div
+          ref={ghostLayer}
+          aria-hidden
+          className="pointer-events-none absolute inset-0 overflow-visible"
+        />
 
         <ol className="flex items-center gap-1.5" aria-label="Batch at a glance">
           {chips.map((item, offset) => (
@@ -364,8 +396,18 @@ function Chip({
               : 'border-foreground/25 bg-card',
           )}
         >
-          <span className={cn('h-px rounded', item.state === 'sending' ? 'bg-brand-foreground/70' : 'bg-foreground/25')} />
-          <span className={cn('h-px w-2/3 rounded', item.state === 'sending' ? 'bg-brand-foreground/70' : 'bg-foreground/25')} />
+          <span
+            className={cn(
+              'h-px rounded',
+              item.state === 'sending' ? 'bg-brand-foreground/70' : 'bg-foreground/25',
+            )}
+          />
+          <span
+            className={cn(
+              'h-px w-2/3 rounded',
+              item.state === 'sending' ? 'bg-brand-foreground/70' : 'bg-foreground/25',
+            )}
+          />
         </span>
       )}
     </li>
@@ -382,7 +424,15 @@ function DeskGlyph({ finished, failed }: { finished: boolean; failed: boolean })
         finished && failed ? 'bg-signal-soft text-signal' : 'bg-brand-soft text-brand',
       )}
     >
-      <svg viewBox="0 0 24 24" className="size-[18px]" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+      <svg
+        viewBox="0 0 24 24"
+        className="size-[18px]"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.7}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
         <path d="M5.5 12.5 7 6.5h10l1.5 6" />
         <path d="M3.5 12.5h5a1.5 1.5 0 0 0 1.5 1.5h4a1.5 1.5 0 0 0 1.5 -1.5h5v5a1.5 1.5 0 0 1 -1.5 1.5h-14a1.5 1.5 0 0 1 -1.5 -1.5z" />
         <path d="M9.5 9.5h5" opacity={0.6} />
@@ -391,10 +441,18 @@ function DeskGlyph({ finished, failed }: { finished: boolean; failed: boolean })
   );
 }
 
-function SendDeskRow({ item, onRetry }: { item: SendDeskItem; onRetry: (id: string) => void }) {
+function SendDeskRow({
+  item,
+  onRetry,
+  readOnly,
+}: {
+  item: SendDeskItem;
+  onRetry: (id: string) => void;
+  readOnly: boolean;
+}) {
   const failed = item.state === 'failed';
   const parts = failed ? describeMediaErrorParts(item.error?.code, item.error?.fileName) : null;
-  const canRetry = failed && isRetryableMediaError(item.error?.code);
+  const canRetry = failed && !readOnly && isRetryableMediaError(item.error?.code);
   const progress =
     item.state === 'sending' && typeof item.progress === 'number'
       ? Math.round(Math.min(Math.max(item.progress, 0), 100))
@@ -421,7 +479,11 @@ function SendDeskRow({ item, onRetry }: { item: SendDeskItem; onRetry: (id: stri
           <span
             className={cn(
               'shrink-0 text-2xs tabular-nums',
-              failed ? 'text-signal' : item.state === 'sending' ? 'text-brand' : 'text-muted-foreground',
+              failed
+                ? 'text-signal'
+                : item.state === 'sending'
+                  ? 'text-brand'
+                  : 'text-muted-foreground',
             )}
           >
             {item.state === 'sending' && progress !== undefined
@@ -432,7 +494,8 @@ function SendDeskRow({ item, onRetry }: { item: SendDeskItem; onRetry: (id: stri
         {parts && (
           <div className="mt-1 flex items-end gap-2">
             <p className="min-w-0 flex-1 text-xs leading-snug text-foreground/80">
-              <span className="font-medium text-signal">{parts.title}</span> {parts.reason} {parts.hint}
+              <span className="font-medium text-signal">{parts.title}</span> {parts.reason}{' '}
+              {parts.hint}
             </p>
             {canRetry && (
               <button
@@ -475,6 +538,8 @@ function RowMark({ item, progress }: { item: SendDeskItem; progress?: number }) 
         </span>
       );
     default:
-      return <span aria-hidden className="block size-2.5 rounded-full border border-foreground/30" />;
+      return (
+        <span aria-hidden className="block size-2.5 rounded-full border border-foreground/30" />
+      );
   }
 }

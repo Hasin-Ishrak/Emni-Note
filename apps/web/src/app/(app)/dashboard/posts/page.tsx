@@ -1,10 +1,10 @@
 'use client';
 
-import { Suspense, useMemo, useState } from 'react';
+import { Suspense, useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
-import { ArrowUpRight, ImageIcon, ListOrdered, Pencil, Plus } from 'lucide-react';
+import { ImageIcon, ListOrdered, Plus } from 'lucide-react';
 import {
   NOTE_CATEGORIES,
   NOTE_STATUSES,
@@ -12,8 +12,9 @@ import {
   type NoteSummaryDto,
 } from '@emni/shared';
 import { getMyNoteCounts, getMyNotesPage } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 import { formatCount, formatDate, formatDateTime, relativeTime } from '@/lib/format';
-import { categoryLabel, statusLabel } from '@/lib/labels';
+import { READ_ONLY_COPY, categoryLabel, statusLabel } from '@/lib/labels';
 import {
   DataTable,
   DataTableColumnHeader,
@@ -27,17 +28,37 @@ import {
 import { describeMediaError, describeMediaErrorParts } from '@/components/media/media-errors';
 import { PageHeader } from '@/components/page-header';
 import { QueryError } from '@/components/query-error';
+import { WhyDisabled } from '@/components/account/why-disabled';
+import { RowReveal, TableTotal } from '@/components/moderation/table-motion';
 import { CategoryBadge, StatusBadge } from '@/components/status-badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { NoteStateLine } from './_components/note-lock';
+import { NoteRowActions } from './_components/note-row-actions';
 import { PostCounts, countsSentence } from './_components/post-counts';
 import { PostDetailSheet } from './_components/post-detail-sheet';
+import { useNoteLifecycle, type NoteLifecycleHandlers } from './_components/use-note-lifecycle';
 import { myPostsKeys } from './_lib/keys';
+import { noteActions } from './_lib/note-actions';
 
 const DEFAULT_SORTING = [{ id: 'updatedAt', desc: true }];
 
-function buildColumns(counts: MyNoteCountsDto | undefined): ColumnDef<NoteSummaryDto, unknown>[] {
+interface RowContext {
+  counts: MyNoteCountsDto | undefined;
+  banned: boolean;
+  handlers: NoteLifecycleHandlers;
+  onView: (noteId: string) => void;
+  busyId: string | null;
+}
+
+function buildColumns({
+  counts,
+  banned,
+  handlers,
+  onView,
+  busyId,
+}: RowContext): ColumnDef<NoteSummaryDto, unknown>[] {
   return [
     {
       accessorKey: 'title',
@@ -45,11 +66,14 @@ function buildColumns(counts: MyNoteCountsDto | undefined): ColumnDef<NoteSummar
       meta: { label: 'Title' },
       enableHiding: false,
       cell: ({ row }) => (
-        <DataTableTruncate
-          text={row.original.title}
-          maxWidth="22rem"
-          className="font-serif text-base font-medium tracking-tight"
-        />
+        <div className="min-w-0 space-y-1">
+          <DataTableTruncate
+            text={row.original.title}
+            maxWidth="22rem"
+            className="font-serif text-base font-medium tracking-tight"
+          />
+          <NoteStateLine actions={noteActions(row.original, { banned })} />
+        </div>
       ),
     },
     {
@@ -65,7 +89,9 @@ function buildColumns(counts: MyNoteCountsDto | undefined): ColumnDef<NoteSummar
         })),
         className: 'w-[9.5rem]',
       },
-      cell: ({ row }) => <StatusBadge status={row.original.status} hiddenAt={row.original.hiddenAt} />,
+      cell: ({ row }) => (
+        <StatusBadge status={row.original.status} hiddenAt={row.original.hiddenAt} />
+      ),
     },
     {
       accessorKey: 'category',
@@ -172,38 +198,53 @@ function buildColumns(counts: MyNoteCountsDto | undefined): ColumnDef<NoteSummar
       enableHiding: false,
       header: () => <span className="sr-only">Actions</span>,
       meta: { className: 'w-[6.5rem] text-right' },
-      cell: ({ row }) => {
-        const note = row.original;
-        const canOpen = note.status === 'PUBLISHED' && !note.hiddenAt;
-        return (
-          <div className="flex items-center justify-end gap-0.5">
-            {canOpen && (
-              <Button asChild variant="ghost" size="icon-sm" aria-label={`Open ${note.title}`}>
-                <Link href={`/notes/${note.id}`}>
-                  <ArrowUpRight aria-hidden="true" />
-                </Link>
-              </Button>
-            )}
-            <Button asChild variant="ghost" size="icon-sm" aria-label={`Edit ${note.title}`}>
-              <Link href={`/dashboard/notes/${note.id}/edit`}>
-                <Pencil aria-hidden="true" />
-              </Link>
-            </Button>
-          </div>
-        );
-      },
+      cell: ({ row }) => (
+        <NoteRowActions
+          note={row.original}
+          actions={noteActions(row.original, { banned })}
+          handlers={handlers}
+          onView={onView}
+          busy={busyId === row.original.id}
+        />
+      ),
     },
   ];
 }
 
 function PostsTable() {
+  const { isBanned } = useAuth();
   const counts = useQuery({
     queryKey: myPostsKeys.counts,
     queryFn: ({ signal }) => getMyNoteCounts(signal),
     staleTime: 30_000,
   });
 
-  const columns = useMemo(() => buildColumns(counts.data), [counts.data]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<NoteSummaryDto | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const lifecycle = useNoteLifecycle({
+    onDeleted: (noteId) => {
+      if (noteId === selectedId) setSheetOpen(false);
+    },
+  });
+  const { handlers, busy } = lifecycle;
+  const busyId = busy.queueId ?? busy.duplicateId;
+
+  const rowsRef = useMemo(() => ({ current: [] as NoteSummaryDto[] }), []);
+  const openSheet = useCallback(
+    (noteId: string) => {
+      setSelectedId(noteId);
+      setSelected(rowsRef.current.find((row) => row.id === noteId) ?? null);
+      setSheetOpen(true);
+    },
+    [rowsRef],
+  );
+
+  const columns = useMemo(
+    () =>
+      buildColumns({ counts: counts.data, banned: isBanned, handlers, onView: openSheet, busyId }),
+    [counts.data, isBanned, handlers, openSheet, busyId],
+  );
   const query = useDataTableQuery({ columns, defaultSorting: DEFAULT_SORTING });
 
   const list = useQuery({
@@ -211,19 +252,18 @@ function PostsTable() {
     queryFn: ({ signal }) => getMyNotesPage(toApiParams(query), signal),
     placeholderData: keepPreviousData,
   });
+  const rows = useMemo(() => list.data?.data ?? [], [list.data]);
+  rowsRef.current = rows;
 
   const { table } = useDataTable({
     columns,
     defaultSorting: DEFAULT_SORTING,
-    data: list.data?.data ?? [],
+    data: rows,
     pageInfo: list.data?.pageInfo,
     enableRowSelection: false,
     getRowId: (row) => row.id,
     initialColumnVisibility: { hidden: false },
   });
-
-  const [selected, setSelected] = useState<NoteSummaryDto | null>(null);
-  const [sheetOpen, setSheetOpen] = useState(false);
 
   const statusFilter = query.filters.status;
   const activeStatuses = Array.isArray(statusFilter)
@@ -249,41 +289,64 @@ function PostsTable() {
       ) : list.isPending ? (
         <DataTableSkeleton columnCount={7} filterCount={3} />
       ) : (
-        <DataTable
-          table={table}
-          isFetching={list.isFetching}
-          noun={['post', 'posts']}
-          onRowClick={(note) => {
-            setSelected(note);
-            setSheetOpen(true);
-          }}
-          empty={
-            <div className="mx-auto max-w-sm space-y-2">
-              <p className="font-serif text-lg font-medium">
-                {isFiltered ? 'Nothing matches, yet.' : 'A clean page, waiting.'}
-              </p>
-              <p className="text-sm text-muted-foreground">
-                {isFiltered
-                  ? 'Try a softer search, or clear the filters to see every post.'
-                  : 'Everything you write will be kept here, from first draft to live.'}
-              </p>
-              {!isFiltered && (
-                <Button asChild size="sm" className="mt-2">
-                  <Link href="/dashboard/notes/new">
-                    <Plus aria-hidden="true" />
-                    Write your first note
-                  </Link>
-                </Button>
-              )}
-            </div>
-          }
-        >
-          <DataTableToolbar table={table} searchPlaceholder="Search your posts…" />
-        </DataTable>
+        <RowReveal rowsKey={rows.map((row) => row.id).join()}>
+          <DataTable
+            table={table}
+            isFetching={list.isFetching}
+            noun={['post', 'posts']}
+            onRowClick={(note) => openSheet(note.id)}
+            empty={
+              <div className="mx-auto max-w-sm space-y-2">
+                <p className="font-serif text-lg font-medium">
+                  {isFiltered ? 'Nothing matches, yet.' : 'A clean page, waiting.'}
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  {isFiltered
+                    ? 'Try a softer search, or clear the filters to see every post.'
+                    : 'Everything you write will be kept here, from first draft to live.'}
+                </p>
+                {!isFiltered && !isBanned && (
+                  <Button asChild size="sm" className="mt-2">
+                    <Link href="/dashboard/notes/new">
+                      <Plus aria-hidden="true" />
+                      Write your first note
+                    </Link>
+                  </Button>
+                )}
+              </div>
+            }
+          >
+            <DataTableToolbar table={table} searchPlaceholder="Search your posts…">
+              <TableTotal total={list.data?.pageInfo.total} noun={['post', 'posts']} />
+            </DataTableToolbar>
+          </DataTable>
+        </RowReveal>
       )}
 
-      <PostDetailSheet note={selected} open={sheetOpen} onOpenChange={setSheetOpen} />
+      <PostDetailSheet
+        noteId={selectedId}
+        initial={selected}
+        open={sheetOpen}
+        onOpenChange={setSheetOpen}
+        handlers={handlers}
+        busy={busy}
+      />
+      {lifecycle.dialogs}
     </>
+  );
+}
+
+function NewNoteButton() {
+  const { isBanned } = useAuth();
+  return (
+    <WhyDisabled reason={isBanned ? READ_ONLY_COPY.write : null}>
+      <Button asChild disabled={isBanned}>
+        <Link href="/dashboard/notes/new" tabIndex={isBanned ? -1 : undefined}>
+          <Plus aria-hidden="true" />
+          New note
+        </Link>
+      </Button>
+    </WhyDisabled>
   );
 }
 
@@ -302,12 +365,7 @@ export default function MyPostsPage() {
                 Waiting room
               </Link>
             </Button>
-            <Button asChild>
-              <Link href="/dashboard/notes/new">
-                <Plus aria-hidden="true" />
-                New note
-              </Link>
-            </Button>
+            <NewNoteButton />
           </>
         }
       />

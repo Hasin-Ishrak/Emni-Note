@@ -57,4 +57,15 @@ describe('compareMigrationState', () => {
     expect(result.state).toBe('behind');
     expect(result.missingApplied).toHaveLength(3);
   });
+
+  it('accepts a migration applied from a CRLF checkout', () => {
+    const withCrlf = bundled.map((migration) => ({ ...migration, crlfHash: `${migration.hash}-crlf` }));
+    const fromWindows = withCrlf.map((migration, index) => ({
+      hash: index === 1 ? migration.crlfHash : migration.hash,
+      createdAt: migration.when,
+    }));
+    const result = compareMigrationState(fromWindows, withCrlf);
+    expect(result.ok).toBe(true);
+    expect(result.hashMismatches).toEqual([]);
+  });
 });

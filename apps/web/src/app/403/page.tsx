@@ -8,8 +8,9 @@ export default function ForbiddenPage() {
   return (
     <main id="main" className="relative flex min-h-dvh items-center overflow-hidden">
       <div className="pointer-events-none absolute inset-0 hero-glow" aria-hidden="true" />
-      <div className="relative mx-auto flex w-full max-w-xl flex-col items-start px-4 py-20 sm:px-6">
-        <span className="flex size-12 items-center justify-center rounded-full bg-brand-soft text-brand ring-1 ring-brand/15">
+      <div className="pointer-events-none absolute inset-0 paper-grain opacity-50" aria-hidden="true" />
+      <div className="relative mx-auto flex w-full max-w-xl animate-fade-up flex-col items-start px-4 py-20 sm:px-6 motion-reduce:animate-none">
+        <span className="flex size-14 items-center justify-center rounded-2xl bg-brand-soft text-brand shadow-glow ring-1 ring-brand/15">
           <KeyRound className="size-5" aria-hidden="true" />
         </span>
         <p className="eyebrow mt-8">Error 403</p>

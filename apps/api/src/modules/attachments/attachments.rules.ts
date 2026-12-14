@@ -1,8 +1,16 @@
 import { canModerate, type NoteStatus, type UserRole } from '@emni/shared';
 import { MEDIA_TMP_FOLDER } from '../media/media-rules';
 
-/** Notes whose images can still change. */
-export const EDITABLE_STATUSES: readonly NoteStatus[] = ['DRAFT', 'REJECTED', 'FAILED'];
+/**
+ * Notes whose images can still change: drafts and failed sends. A note waiting for
+ * review keeps the images it was sent with, and a declined note stays as it was reviewed.
+ */
+export const EDITABLE_STATUSES: readonly NoteStatus[] = ['DRAFT', 'FAILED'];
+
+/** Whether the writer may add an image to a note in this status. */
+export function canChangeImages(status: NoteStatus): boolean {
+  return EDITABLE_STATUSES.includes(status);
+}
 
 /**
  * True when the asset storage returned is the exact emni/tmp asset the writer named.

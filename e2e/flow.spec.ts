@@ -37,11 +37,21 @@ test.describe('publish lifecycle', () => {
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
 
-    await page.getByRole('link', { name: 'New note' }).click();
+    await page.getByRole('link', { name: 'Write a note', exact: true }).click();
     await expect(page).toHaveURL(/\/dashboard\/notes\/new$/);
     await page.getByRole('textbox', { name: 'Note title' }).fill(title);
-    await page.getByRole('textbox', { name: 'Note content' }).fill('Written by the end-to-end suite.');
-    await page.getByRole('button', { name: 'Add to the waiting room' }).click();
+    await page
+      .getByRole('textbox', { name: 'Note content' })
+      .fill('Written by the end-to-end suite.');
+
+    // Staged flow: the waiting room stays faded until the draft is saved.
+    const send = page.getByRole('button', { name: 'Add to the waiting room' });
+    await expect(send).toHaveAttribute('aria-disabled', 'true');
+    await page.getByRole('button', { name: 'Save draft' }).click();
+    // The first save swaps the address in place to the note's edit page.
+    await expect(page).toHaveURL(/\/dashboard\/notes\/[^/]+\/edit$/);
+    await expect(send).not.toHaveAttribute('aria-disabled', 'true');
+    await send.click();
 
     await expect(page).toHaveURL(/\/dashboard\/queue$/);
     await expect(page.getByText(title)).toBeVisible();
@@ -96,7 +106,10 @@ test.describe('publish lifecycle', () => {
 });
 
 test.describe('rbac', () => {
-  test('viewer is redirected away from moderation and dashboard routes', async ({ page, request }) => {
+  test('viewer is redirected away from moderation and dashboard routes', async ({
+    page,
+    request,
+  }) => {
     const email = uniqueEmail('e2e.viewer');
     const password = 'Password123!';
     const register = await request.post(`${API}/auth/register`, {

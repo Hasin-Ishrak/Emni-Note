@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Eye, EyeOff, Loader2 } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { registerSchema, type RegisterInput } from '@emni/shared';
 import { errorMessage, fieldErrorsFrom, isApiError } from '@/lib/api';
@@ -255,8 +255,7 @@ function RegisterContent() {
           )}
         </div>
 
-        <Button type="submit" className="h-12 w-full" disabled={submitting || isLoading}>
-          {submitting && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+        <Button type="submit" className="h-12 w-full" loading={submitting} disabled={isLoading}>
           {submitting ? 'Setting up your desk…' : 'Open my desk'}
         </Button>
 

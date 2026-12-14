@@ -1,12 +1,13 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { Eye, EyeOff, KeyRound, Loader2 } from 'lucide-react';
+import { Eye, EyeOff, KeyRound } from 'lucide-react';
 import { toast } from 'sonner';
 import { changePasswordSchema, type ChangePasswordInput } from '@emni/shared';
 import { changePassword, errorMessage, fieldErrorsFrom, isAbortError, isApiError } from '@/lib/api';
 import { pluralize } from '@/lib/format';
+import { WhyDisabled } from '@/components/account/why-disabled';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -130,6 +131,37 @@ export function PasswordCard() {
     },
   });
 
+  // Checked live, so the button says what is still missing before it is pressed.
+  const check = useMemo(() => {
+    const parsed = changePasswordSchema.safeParse(values);
+    const live: Errors = {};
+    if (!parsed.success) {
+      const flat = parsed.error.flatten().fieldErrors;
+      for (const field of FIELDS) {
+        const message = flat[field]?.[0];
+        if (message) live[field] = message;
+      }
+    }
+    return { parsed, live };
+  }, [values]);
+
+  const blockedReason = mutation.isPending
+    ? null
+    : !values.currentPassword
+      ? 'Type your current password first.'
+      : !values.newPassword
+        ? 'Choose a new password.'
+        : (check.live.newPassword ??
+          (!values.confirmPassword
+            ? 'Type the new password once more to confirm it.'
+            : (check.live.confirmPassword ?? check.live.currentPassword ?? null)));
+
+  // A mismatch shows under Confirm as soon as it is fully typed, not on every key before.
+  const confirmLive =
+    values.confirmPassword.length >= values.newPassword.length && values.confirmPassword
+      ? check.live.confirmPassword
+      : undefined;
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (mutation.isPending) return;
@@ -201,15 +233,16 @@ export function PasswordCard() {
             autoComplete="new-password"
             value={values.confirmPassword}
             onChange={set('confirmPassword')}
-            error={errors.confirmPassword}
+            error={errors.confirmPassword ?? confirmLive}
             disabled={mutation.isPending}
           />
         </div>
         <div className="flex justify-end border-t border-border pt-4">
-          <Button type="submit" disabled={mutation.isPending}>
-            {mutation.isPending && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
-            {mutation.isPending ? 'Changing…' : 'Change password'}
-          </Button>
+          <WhyDisabled reason={blockedReason} align="end">
+            <Button type="submit" disabled={Boolean(blockedReason)} loading={mutation.isPending}>
+              {mutation.isPending ? 'Changing…' : 'Change password'}
+            </Button>
+          </WhyDisabled>
         </div>
       </form>
     </section>

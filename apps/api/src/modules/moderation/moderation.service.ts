@@ -21,7 +21,7 @@ import { currentRequestId } from '../../common/request-context';
 import type { AuthenticatedUser } from '../../common/auth.types';
 import { EventBusPort, NoteCachePort } from '../../common/ports';
 import { AuditService } from '../audit/audit.service';
-import { noteCountColumns, toNoteSummary } from '../notes/notes.mapper';
+import { noteAuthorColumns, noteCountColumns, toNoteSummary } from '../notes/notes.mapper';
 import { TrustService } from '../trust/trust.service';
 
 const PENDING_SORT_FIELDS = ['updatedAt', 'createdAt', 'title'] as const;
@@ -53,7 +53,7 @@ export class ModerationService {
 
     const [rows, [count]] = await Promise.all([
       this.database.db
-        .select({ note: notes, authorName: users.name, ...noteCountColumns })
+        .select({ note: notes, ...noteAuthorColumns, ...noteCountColumns })
         .from(notes)
         .innerJoin(users, eq(users.id, notes.authorId))
         .where(where)
@@ -88,7 +88,7 @@ export class ModerationService {
       this.database.db
         .select({
           note: notes,
-          authorName: users.name,
+          ...noteAuthorColumns,
           hiderName: hider.name,
           ...noteCountColumns,
         })
@@ -134,7 +134,15 @@ export class ModerationService {
 
         const [updated] = await tx
           .update(notes)
-          .set({ hiddenAt: now, hiddenBy: actor.id, hiddenReason: reason, updatedAt: now })
+          // Hiding also clears any leftover review claim.
+          .set({
+            hiddenAt: now,
+            hiddenBy: actor.id,
+            hiddenReason: reason,
+            reviewStartedAt: null,
+            reviewStartedBy: null,
+            updatedAt: now,
+          })
           .where(and(eq(notes.id, noteId), isNull(notes.hiddenAt)))
           .returning();
         if (!updated) throw new AppError('INVALID_TRANSITION');
@@ -183,7 +191,14 @@ export class ModerationService {
 
         const [updated] = await tx
           .update(notes)
-          .set({ hiddenAt: null, hiddenBy: null, hiddenReason: null, updatedAt: now })
+          .set({
+            hiddenAt: null,
+            hiddenBy: null,
+            hiddenReason: null,
+            reviewStartedAt: null,
+            reviewStartedBy: null,
+            updatedAt: now,
+          })
           .where(eq(notes.id, noteId))
           .returning();
         if (!updated) throw new AppError('INVALID_TRANSITION');

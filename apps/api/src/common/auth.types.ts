@@ -6,6 +6,8 @@ export interface AuthenticatedUser {
   name: string;
   role: UserRole;
   timezone: string;
+  /** Set while the account is banned. Banned accounts can read but every write is refused. */
+  bannedAt: Date | null;
 }
 
 export interface JwtUser {

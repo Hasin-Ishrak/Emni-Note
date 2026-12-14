@@ -28,13 +28,20 @@ export function AuthShell({ title, description, children, footer }: AuthShellPro
             autoAlpha: 1,
             y: 0,
             scale: 1,
-            duration: 0.7,
+            duration: 0.45,
             ease: motionTokens.ease,
             clearProps: 'transform',
           },
         );
       }
-      fadeUpStagger('[data-motion="item"]', { reduced, timeline, position: '-=0.45', y: 10 });
+      fadeUpStagger('[data-motion="item"]', {
+        reduced,
+        timeline,
+        position: '-=0.3',
+        y: 8,
+        duration: 0.35,
+        stagger: 0.045,
+      });
     },
     { scope },
   );
@@ -50,9 +57,12 @@ export function AuthShell({ title, description, children, footer }: AuthShellPro
       <div className="relative flex items-center justify-between gap-4 px-4 py-4 sm:px-8 sm:py-5">
         <Link
           href="/"
-          className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          className="group inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
-          <ArrowLeft className="size-4" aria-hidden="true" />
+          <ArrowLeft
+            className="size-4 transition-transform duration-200 ease-out group-hover:-translate-x-0.5 motion-reduce:group-hover:translate-x-0"
+            aria-hidden="true"
+          />
           Back to reading
         </Link>
         <ThemeToggle />
@@ -65,8 +75,12 @@ export function AuthShell({ title, description, children, footer }: AuthShellPro
         <div className="w-full max-w-[27rem]">
           <div
             data-motion="card"
-            className="rounded-3xl border border-border/75 bg-card/90 p-6 shadow-soft backdrop-blur-sm sm:p-10"
+            className="relative overflow-hidden rounded-3xl border border-border/75 bg-card/90 p-6 shadow-lift backdrop-blur-sm sm:p-10"
           >
+            <div
+              className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-brand/50 to-transparent"
+              aria-hidden="true"
+            />
             <div className="flex flex-col items-center text-center">
               <Link
                 data-motion="item"
