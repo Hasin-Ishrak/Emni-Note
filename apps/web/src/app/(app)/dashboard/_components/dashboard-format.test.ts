@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   alignDaily,
   deskSummary,
-  engagementOf,
   firstName,
   formatDayLong,
   formatDayShort,
@@ -116,9 +115,5 @@ describe('series helpers', () => {
 
   it('sums a series', () => {
     expect(sumDaily([{ date: '2026-12-01', count: 2 }, { date: '2026-12-02', count: 3 }])).toBe(5);
-  });
-
-  it('adds up engagement', () => {
-    expect(engagementOf({ likeCount: 2, commentCount: 3, shareCount: 1 })).toBe(6);
   });
 });

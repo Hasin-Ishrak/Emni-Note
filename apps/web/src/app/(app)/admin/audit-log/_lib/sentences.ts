@@ -39,6 +39,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'note.review_claimed': 'Review started',
   'note.review_released': 'Review set aside',
   'note.duplicated': 'New draft from a note',
+  'note.posted': 'Note posted',
   'http.error': 'Request failed',
 };
 
@@ -77,6 +78,7 @@ const VERBS: Record<string, string> = {
   'note.review_claimed': 'started reviewing a note',
   'note.review_released': 'set aside a note without deciding',
   'note.duplicated': 'started a new draft from a note',
+  'note.posted': 'posted a note',
   'http.error': 'hit an error',
 };
 

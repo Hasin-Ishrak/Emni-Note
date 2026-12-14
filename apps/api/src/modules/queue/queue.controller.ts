@@ -68,6 +68,20 @@ export class QueueController {
     return this.queue.removeFromQueue(params.id, user);
   }
 
+  /**
+   * Posts one note straight from the editor: no waiting room step. It goes through the
+   * same publish worker (images are verified and moved), then live or to review.
+   */
+  @Post('notes/:id/post')
+  @HttpCode(202)
+  @Notice('NOTE_POSTED')
+  post(
+    @Param(new ZodValidationPipe(idParamSchema)) params: { id: string },
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<PostAllResultDto> {
+    return this.queue.postNote(params.id, user);
+  }
+
   /** Sends a failed note again (Retry action). */
   @Post('notes/:id/retry')
   @HttpCode(202)

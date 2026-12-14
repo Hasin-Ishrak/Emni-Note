@@ -12,7 +12,7 @@ import {
 
 /**
  * Photos picked for a note but not saved yet. Picking only stages a local
- * preview; nothing leaves the device until `uploadAll` runs (the "Save photos"
+ * preview; nothing leaves the device until `uploadAll` runs (the composer's Post
  * button). Every object URL made here is revoked when the photo is let go,
  * saved, or the composer closes.
  */

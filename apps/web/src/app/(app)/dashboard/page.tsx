@@ -8,6 +8,7 @@ import { getDashboardOverview } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { queryKeys } from '@/lib/query-keys';
 import { staggerContainer } from '@/lib/motion';
+import { cn } from '@/lib/utils';
 import { PageHeader } from '@/components/page-header';
 import { QueryError } from '@/components/query-error';
 import { Button } from '@/components/ui/button';
@@ -17,18 +18,13 @@ import {
   formatToday,
   greetingFor,
 } from './_components/dashboard-format';
-import { DashboardSkeleton, WelcomePanel } from './_components/dashboard-states';
-import { ModerationPanel } from './_components/moderation-panel';
-import { RecentNotes, TopNotes } from './_components/note-lists';
-import { PlatformPanel, SystemHealthCard } from './_components/platform-panel';
-import { QuickLinks } from './_components/quick-links';
-import { AttentionRow, StatLedger } from './_components/stat-ledger';
-import {
-  ActivityCard,
-  EngagementCard,
-  StatusCard,
-  TrustCard,
-} from './_components/writing-cards';
+import { DashboardSkeleton, ReaderPanel, WelcomePanel } from './_components/dashboard-states';
+import { ModerationCard } from './_components/moderation-panel';
+import { RecentNotes } from './_components/note-lists';
+import { GRID_GAP } from './_components/section-card';
+import { AttentionStrip, StatCards } from './_components/stat-cards';
+import { SystemCard } from './_components/system-card';
+import { ActivityCard, TrustCard } from './_components/writing-cards';
 import { WriteNoteButton } from './_components/write-note-button';
 
 export default function DashboardPage() {
@@ -48,6 +44,7 @@ export default function DashboardPage() {
   const writing = data?.writing ?? null;
   const role = data?.role ?? user?.role ?? 'AUTHOR';
   const name = firstName(user?.name);
+  const isNewWriter = writing !== null && writing.notes.total === 0;
 
   const description = writing
     ? deskSummary({
@@ -66,15 +63,17 @@ export default function DashboardPage() {
         title={`${greetingFor(now.getHours())}${name ? `, ${name}` : ''}.`}
         description={description}
         actions={
-          <>
-            <Button asChild variant="outline">
-              <Link href="/dashboard/queue">
-                <Hourglass aria-hidden="true" />
-                Open waiting room
-              </Link>
-            </Button>
-            <WriteNoteButton blocked={banned} />
-          </>
+          writing ? (
+            <>
+              <Button asChild variant="outline">
+                <Link href="/dashboard/queue">
+                  <Hourglass aria-hidden="true" />
+                  Waiting room
+                </Link>
+              </Button>
+              <WriteNoteButton blocked={banned} />
+            </>
+          ) : undefined
         }
       />
 
@@ -87,70 +86,48 @@ export default function DashboardPage() {
           variants={staggerContainer(0.06)}
           initial="hidden"
           animate="show"
-          className="space-y-6"
+          className={cn('flex flex-col', GRID_GAP)}
           aria-busy={overview.isFetching}
         >
-          {writing && writing.notes.total === 0 ? (
-            <>
-              <WelcomePanel blocked={banned} />
-              <div className="grid gap-6 lg:grid-cols-12">
-                <div className="lg:col-span-5">
-                  <TrustCard writing={writing} role={role} />
-                </div>
-                <div className="lg:col-span-7">
-                  <QuickLinks role={role} overview={data} />
-                </div>
-              </div>
-            </>
-          ) : writing ? (
-            <>
-              <StatLedger writing={writing} />
-              <AttentionRow writing={writing} />
+          {!writing && !data.moderation && <ReaderPanel />}
 
-              <div className="grid gap-6 lg:grid-cols-12">
-                <div className="min-w-0 lg:col-span-8">
+          {isNewWriter && <WelcomePanel blocked={banned} />}
+
+          {writing && !isNewWriter && (
+            <>
+              <AttentionStrip writing={writing} />
+              <StatCards writing={writing} />
+
+              <div className={cn('grid grid-cols-1 lg:grid-cols-3', GRID_GAP)}>
+                <div className="flex min-w-0 lg:col-span-2">
                   <ActivityCard writing={writing} />
                 </div>
-                <div className="grid min-w-0 gap-6 sm:grid-cols-2 lg:col-span-4 lg:grid-cols-1">
+                <div className={cn('flex min-w-0 flex-col', GRID_GAP)}>
                   <TrustCard writing={writing} role={role} />
-                  <EngagementCard writing={writing} />
-                </div>
-              </div>
-
-              <div className="grid gap-6 lg:grid-cols-12">
-                <div className="min-w-0 lg:col-span-5">
-                  <StatusCard writing={writing} />
-                </div>
-                <div className="min-w-0 lg:col-span-7">
-                  <RecentNotes notes={writing.recent} />
+                  <div className="flex min-w-0 flex-1">
+                    <RecentNotes notes={writing.recent} />
+                  </div>
                 </div>
               </div>
             </>
-          ) : null}
-
-          {data.moderation && (
-            <ModerationPanel moderation={data.moderation} now={now.getTime()} />
           )}
 
-          {data.platform && (
-            <div className="grid gap-6 lg:grid-cols-12">
-              <div className="min-w-0 lg:col-span-8">
-                <PlatformPanel platform={data.platform} />
-              </div>
-              <div className="min-w-0 lg:col-span-4">
-                <SystemHealthCard system={data.platform.system} />
-              </div>
-            </div>
-          )}
-
-          {writing && writing.notes.total > 0 && (
-            <div className="grid gap-6 lg:grid-cols-12">
-              <div className="min-w-0 lg:col-span-7">
-                <TopNotes notes={writing.top} />
-              </div>
-              <div className="min-w-0 lg:col-span-5">
-                <QuickLinks role={role} overview={data} />
-              </div>
+          {(data.moderation || data.platform) && (
+            <div
+              className={cn(
+                'grid grid-cols-1',
+                data.moderation && data.platform && 'lg:grid-cols-2',
+                GRID_GAP,
+              )}
+            >
+              {data.moderation && (
+                <ModerationCard
+                  moderation={data.moderation}
+                  now={now.getTime()}
+                  wide={!data.platform}
+                />
+              )}
+              {data.platform && <SystemCard platform={data.platform} />}
             </div>
           )}
 

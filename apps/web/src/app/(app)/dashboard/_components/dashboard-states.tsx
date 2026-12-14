@@ -2,10 +2,13 @@
 
 import Link from 'next/link';
 import { motion } from 'framer-motion';
-import { Feather, Hourglass, PenLine, Send } from 'lucide-react';
+import { BookOpen, Feather, Hourglass, PenLine, Send } from 'lucide-react';
 import { fadeRise } from '@/lib/motion';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
+import { CARD_PADDING, GRID_GAP } from './section-card';
 import { WriteNoteButton } from './write-note-button';
 
 const STEPS = [
@@ -89,30 +92,50 @@ export function WelcomePanel({ blocked }: { blocked: boolean }) {
 /** Mirrors the real layout so nothing jumps when the data lands. */
 export function DashboardSkeleton() {
   return (
-    <div className="space-y-6" aria-busy="true">
+    <div className={cn('flex flex-col', GRID_GAP)} aria-busy="true">
       <span className="sr-only" role="status">
         Loading your dashboard…
       </span>
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[1.25rem] border border-border/75 bg-border/70 sm:grid-cols-3 xl:grid-cols-6">
-        {Array.from({ length: 6 }).map((_, index) => (
-          <div key={index} className="space-y-3 bg-card p-5">
-            <Skeleton className="size-8 rounded-full" />
-            <Skeleton className="h-3 w-20" />
-            <Skeleton className="h-8 w-12" />
+      <div className={cn('grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4', GRID_GAP)}>
+        {Array.from({ length: 4 }).map((_, index) => (
+          <div key={index} className={cn('panel flex min-h-[9.5rem] flex-col gap-4', CARD_PADDING)}>
+            <div className="flex items-center gap-2.5">
+              <Skeleton className="size-9 rounded-full" />
+              <Skeleton className="h-3.5 w-24" />
+            </div>
+            <div className="mt-auto space-y-2">
+              <Skeleton className="h-8 w-14" />
+              <Skeleton className="h-3 w-28" />
+            </div>
           </div>
         ))}
       </div>
-      <div className="grid gap-6 lg:grid-cols-12">
-        <Skeleton className="h-80 rounded-[1.25rem] lg:col-span-8" />
-        <div className="space-y-6 lg:col-span-4">
+      <div className={cn('grid lg:grid-cols-3', GRID_GAP)}>
+        <Skeleton className="h-[22rem] rounded-[1.25rem] lg:col-span-2 lg:h-auto lg:min-h-[28rem]" />
+        <div className={cn('flex flex-col', GRID_GAP)}>
           <Skeleton className="h-36 rounded-[1.25rem]" />
-          <Skeleton className="h-36 rounded-[1.25rem]" />
+          <Skeleton className="h-72 rounded-[1.25rem] lg:flex-1" />
         </div>
       </div>
-      <div className="grid gap-6 lg:grid-cols-12">
-        <Skeleton className="h-64 rounded-[1.25rem] lg:col-span-5" />
-        <Skeleton className="h-64 rounded-[1.25rem] lg:col-span-7" />
-      </div>
     </div>
+  );
+}
+
+/** Readers without a writing desk: a calm pointer to the reading side. */
+export function ReaderPanel() {
+  return (
+    <motion.div variants={fadeRise}>
+      <EmptyState
+        icon={BookOpen}
+        title="Nothing to manage here yet"
+        description="Your account reads for now. The latest notes are waiting on the home page."
+        action={
+          <Button asChild variant="outline">
+            <Link href="/">Read the latest notes</Link>
+          </Button>
+        }
+        className="border-solid"
+      />
+    </motion.div>
   );
 }

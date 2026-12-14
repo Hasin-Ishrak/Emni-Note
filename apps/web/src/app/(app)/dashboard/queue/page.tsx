@@ -72,6 +72,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { PostDetailSheet } from '../posts/_components/post-detail-sheet';
 import { useNoteLifecycle } from '../posts/_components/use-note-lifecycle';
 import { DidNotSend, attachmentNameFor } from './_components/did-not-send';
+import { UnfinishedNotes } from './_components/unfinished-notes';
 
 type MoveTo = 'top' | 'up' | 'down' | 'bottom';
 
@@ -566,7 +567,7 @@ function WaitingRoom() {
       <PageHeader
         label="Writing"
         title="Your waiting room."
-        description="Finished notes wait here in the order you choose. When you send them, they leave one by one, so the desk stays calm and nothing gets lost on the way."
+        description="Half written notes wait here until you come back to them. Notes you line up leave one by one when you send them, so nothing gets lost on the way."
         actions={
           <>
             <WhyDisabled reason={isBanned ? READ_ONLY_COPY.write : null}>
@@ -651,6 +652,8 @@ function WaitingRoom() {
           </span>
         )}
       </div>
+
+      <UnfinishedNotes readOnly={isBanned} />
 
       <Suspense fallback={<Skeleton className="h-96 w-full rounded-xl" />}>
         <WaitingRoomTable

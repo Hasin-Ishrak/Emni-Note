@@ -341,6 +341,40 @@ export class QueueService {
     return { ...result, enqueued: result.added, skipped: 0 };
   }
 
+  /**
+   * Posts a single draft (or a note that did not send) right away: it joins the line
+   * and gets its own run, so the worker sends it next without waiting for Send all.
+   */
+  async postNote(noteId: string, actor: QueueActor): Promise<PostAllResultDto> {
+    const [note] = await this.database.db
+      .select({ authorId: notes.authorId, status: notes.status })
+      .from(notes)
+      .where(eq(notes.id, noteId))
+      .limit(1);
+    if (!note) throw new AppError('NOT_FOUND');
+    if (note.authorId !== actor.id) throw new AppError('NOTE_NOT_OWNED');
+    if (note.status !== 'QUEUED' && !canJoinQueue(note.status)) {
+      throw new AppError('INVALID_TRANSITION');
+    }
+
+    if (note.status !== 'QUEUED') await this.addToQueue(noteId, actor);
+    const result = await this.addRuns(actor, [noteId]);
+
+    await this.safeAudit({
+      actor,
+      action: 'note.posted',
+      messageCode: 'NOTE_POSTED',
+      message: 'A note was posted straight from the editor',
+      entityId: noteId,
+      metadata: { batchId: result.batchId },
+    });
+
+    await this.kick(actor.id);
+    await this.broadcastQueue(actor.id);
+    await this.broadcastBatch(actor.id);
+    return { ...result, enqueued: result.added, skipped: 0 };
+  }
+
   /** Sends a failed note again: back into the queue and into the running batch. */
   async retryNote(noteId: string, actor: QueueActor): Promise<PostAllResultDto> {
     const [note] = await this.database.db

@@ -59,29 +59,29 @@ Built by **Hasin Ishrak**
 
 ## ✨ Features
 
-|     | Feature              | What it means                                                                                                                   |
-| :-: | -------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| 📝  | **Guided composer**  | Tiptap editor in three steps: **Write → Images → Send**. Each step unlocks only when the one before is done.                    |
-| 👁️  | **True preview**     | The preview uses the same component as the published page: title, meta, text and gallery, plus the feed card.                   |
-| 🖼️  | **Images**           | Up to 3 per note. Pick more and a picker asks which 3 to keep; the rest are let go. Uploaded on **Save photos**.                |
-| 🔒  | **Edit locks**       | Drafts and unsent notes are editable. Waiting for review: editable until a moderator opens it. After that: read or delete only. |
-| 🚫  | **Bans**             | Moderators ban a writer or reader, with or without a message. A banned account can read, but not write, comment, like or share. |
-| 📊  | **Dashboard**        | One overview call: KPIs, 14 day activity chart, status breakdown, trust progress, moderation and platform health by role.       |
-| ⏳  | **Waiting room**     | An unlimited queue. Reorder notes one at a time, then **Send all**: notes go out one by one in the background.                  |
-| 🛰️  | **Send desk**        | A small floating panel animates the note being sent instead of a plain progress bar.                                            |
-| 🔁  | **Clear failures**   | Every failed send shows a plain reason (for example "This image is larger than 5 MB") and can be retried.                       |
-| 🛡️  | **Moderation desk**  | Moderators and admins approve or decline with an optional message, and hide or unhide live notes.                               |
-| 🌟  | **Trusted writers**  | After 3 approved notes a writer publishes without review. A decline or hide resets that.                                        |
-| 🔔  | **Announcements**    | Every 10 minutes new posts are announced to everyone through a live bell.                                                       |
-| 🕰️  | **Derived timezone** | Worked out from city and country. No address means Asia/Dhaka.                                                                  |
-| 🔐  | **Password change**  | Needs the current password. Ends every other session at once, including open live connections.                                  |
-| 👥  | **Admin tools**      | Users table (role, trust, delete), plain language audit log, page based tables with search and sort.                            |
-| 📚  | **My posts**         | A paged log of every note you wrote, with its status and history.                                                               |
-| 💬  | **Reader actions**   | Comment, like and share published notes. Anonymous visitors can read and share.                                                 |
-| 🎞️  | **Motion**           | Micro animations everywhere, numbers count up from 1, GSAP for the send desk. Respects reduced motion.                          |
-| 🌗  | **Themes**           | Light, dark or system. Bell and theme switch live in the top bar.                                                               |
-| 🧾  | **Terminal logs**    | Redis, BullMQ and every cron job log a clear line when they start, succeed, skip or fail.                                       |
-| ⚡  | **One command**      | `pnpm dev` prepares `.env`, Docker, migrations and demo data, starts API and web, then opens the browser.                       |
+|     | Feature               | What it means                                                                                                                                |
+| :-: | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| 📝  | **One step composer** | Write, add images if you like, press **Post**. It goes straight to a moderator. Drafts save themselves as you type.                          |
+| 👁️  | **True preview**      | The preview uses the same component as the published page: title, meta, text and gallery, plus the feed card.                                |
+| 🖼️  | **Images**            | Up to 3 per note. Pick more and a picker asks which 3 to keep; the rest are let go. They show in the preview at once and upload on **Post**. |
+| 🔒  | **Edit locks**        | Drafts and unsent notes are editable. Waiting for review: editable until a moderator opens it. After that: read or delete only.              |
+| 🚫  | **Bans**              | Moderators ban a writer or reader, with or without a message. A banned account can read, but not write, comment, like or share.              |
+| 📊  | **Dashboard**         | Calm and short: 4 stat cards, a 14 day activity chart, trust and recent notes, plus a Moderation and a System card by role.                  |
+| ⏳  | **Waiting room**      | Half written notes wait under **Unfinished notes**. Lined up notes can be reordered and sent one by one with **Send all**.                   |
+| 🛰️  | **Send desk**         | A small floating panel animates the note being sent instead of a plain progress bar.                                                         |
+| 🔁  | **Clear failures**    | Every failed send shows a plain reason (for example "This image is larger than 5 MB") and can be retried.                                    |
+| 🛡️  | **Moderation desk**   | Moderators and admins approve or decline with an optional message, and hide or unhide live notes.                                            |
+| 🌟  | **Trusted writers**   | After 3 approved notes a writer publishes without review. A decline or hide resets that.                                                     |
+| 🔔  | **Announcements**     | Every 10 minutes new posts are announced to everyone through a live bell.                                                                    |
+| 🕰️  | **Derived timezone**  | Worked out from city and country. No address means Asia/Dhaka.                                                                               |
+| 🔐  | **Password change**   | Needs the current password. Ends every other session at once, including open live connections.                                               |
+| 👥  | **Admin tools**       | Users table (role, trust, delete), plain language audit log, page based tables with search and sort.                                         |
+| 📚  | **My posts**          | A paged log of every note you wrote, with its status and history.                                                                            |
+| 💬  | **Reader actions**    | Comment, like and share published notes. Anonymous visitors can read and share.                                                              |
+| 🎞️  | **Motion**            | Micro animations everywhere, numbers count up from 1, GSAP for the send desk. Respects reduced motion.                                       |
+| 🌗  | **Themes**            | Light, dark or system. Bell and theme switch live in the top bar.                                                                            |
+| 🧾  | **Terminal logs**     | Redis, BullMQ and every cron job log a clear line when they start, succeed, skip or fail.                                                    |
+| ⚡  | **One command**       | `pnpm dev` prepares `.env`, Docker, migrations and demo data, starts API and web, then opens the browser.                                    |
 
 ---
 
@@ -137,7 +137,7 @@ Built by **Hasin Ishrak**
 | ---------------------------------------- | -------------------------------------------------------- |
 | **Docker Compose**                       | Postgres and Redis with health checks and named volumes. |
 | **Vitest**                               | Unit tests in every package.                             |
-| **Smoke script** (`scripts/smoke.mjs`)   | 185 checks against a live API.                           |
+| **Smoke script** (`scripts/smoke.mjs`)   | 190 checks against a live API.                           |
 | **Playwright**                           | Browser end to end tests.                                |
 | **ESLint**, **Prettier**, **TypeScript** | Lint, format, strict types.                              |
 
@@ -204,12 +204,12 @@ Stop everything with `Ctrl+C`, then `pnpm db:down` for the containers.
 
 Every demo account uses the password **`1234`**.
 
-| Role         | Email                 | What to try                                                               |
-| ------------ | --------------------- | ------------------------------------------------------------------------- |
-| ✍️ Author    | `user@gmail.com`      | Write a note, add images, fill the waiting room, press **Send all**.      |
-| 🛡️ Moderator | `moderator@gmail.com` | Approve, decline, hide and unhide in the moderation desk.                 |
-| 👑 Admin     | `admin@gmail.com`     | Users table, trust toggle, audit log, plus everything a moderator can do. |
-| 👀 Viewer    | `viewer@emni.dev`     | Read, comment, like and share.                                            |
+| Role         | Email                 | What to try                                                                          |
+| ------------ | --------------------- | ------------------------------------------------------------------------------------ |
+| ✍️ Author    | `user@gmail.com`      | Write a note, add images, press **Post**. Unfinished notes wait in the waiting room. |
+| 🛡️ Moderator | `moderator@gmail.com` | Approve, decline, hide and unhide in the moderation desk.                            |
+| 👑 Admin     | `admin@gmail.com`     | Users table, trust toggle, audit log, plus everything a moderator can do.            |
+| 👀 Viewer    | `viewer@emni.dev`     | Read, comment, like and share.                                                       |
 
 Running `pnpm db:seed` again resets these passwords to `1234`. It is idempotent.
 
@@ -383,12 +383,14 @@ Only the single note endpoint is cached. Lists skip the cache because cursor pag
 
 ### Note lifecycle and edit locks
 
+**Composer flow.** There is no Save draft button. While the note is on the desk it saves itself a moment after typing stops, and again when the writer leaves the page; a note with no title yet is kept as "Untitled note". Those half written notes show up in the waiting room under **Unfinished notes** with **Continue writing**, and never go out on their own. **Post** is faded until there is a title (3 or more characters) and some words. Pressing it saves the text, uploads any picked photos, and calls `POST /notes/:id/post`, which gives the note its own run on the publish worker. Untrusted writers land in review, where a moderator approves it; trusted writers and moderators go live straight away. A note waiting for review that nobody has opened yet shows **Update post** instead.
+
 The server decides whether a writer may change a note and sends it on every note as `editable` and `lockReason`. The web app never guesses.
 
 ```mermaid
 stateDiagram-v2
-  [*] --> DRAFT: write and save
-  DRAFT --> QUEUED: add to waiting room
+  [*] --> DRAFT: autosave while writing
+  DRAFT --> QUEUED: Post (sent at once) or add to waiting room
   FAILED --> QUEUED: retry
   QUEUED --> DRAFT: take out
   QUEUED --> PUBLISHING: its turn
@@ -448,7 +450,7 @@ sequenceDiagram
 
 | Section      | Who                   | Holds                                                                                                                              |
 | ------------ | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `writing`    | writers               | counts by status, likes, comments and shares received, trust progress, waiting room, 14 day activity, recent and top notes         |
+| `writing`    | writers               | counts by status, likes, comments and shares received, trust progress, waiting room, 14 day activity, recent notes                 |
 | `moderation` | moderators and admins | waiting for review, open right now, hidden, banned people, reviewed today, oldest waiting note, 14 day reviews                     |
 | `platform`   | admins                | people by role, banned, trusted, notes by kind, engagement, sign ups, and live health of Postgres, Redis, BullMQ and the scheduler |
 
@@ -568,20 +570,20 @@ The `requestId` also appears in the server log and the audit log, so any message
 
 Base URL: `/api/v1`. Tables use page pagination `{ data, pageInfo: { page, perPage, total, pageCount } }`. The public feed uses cursor pagination.
 
-| Area             | Endpoints                                                                                                                                                                                                                                  |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Auth**         | `POST /auth/register` · `POST /auth/login` · `POST /auth/refresh` · `POST /auth/logout` · `GET /auth/csrf` · `GET /auth/me` · `PATCH /auth/me` · `PATCH /auth/password`                                                                    |
-| **Notes**        | `GET /notes/public` · `GET /notes/public/:id` · `GET /notes/mine` · `GET /notes/mine/counts` · `GET /notes/:id` · `GET /notes/:id/jobs` · `PATCH /notes/:id` · `DELETE /notes/:id` · `POST /notes/:id/retry` · `POST /notes/:id/duplicate` |
-| **Dashboard**    | `GET /dashboard/overview`                                                                                                                                                                                                                  |
-| **Images**       | `POST /media/sign` · `GET /notes/:id/attachments` · `POST /notes/:id/attachments` · `DELETE /notes/:id/attachments/:attachmentId`                                                                                                          |
-| **Waiting room** | `GET /queue` · `GET /queue/snapshot` · `GET /queue/batch` · `POST /notes/:id/queue` · `DELETE /notes/:id/queue` · `PATCH /queue/:noteId/position` · `POST /queue/post-all`                                                                 |
-| **Moderation**   | `GET /moderation/pending` · `GET /moderation/hidden` · `POST /notes/:id/review` · `POST /moderation/notes/:id/hide` · `POST /moderation/notes/:id/unhide` · `POST /moderation/announce-now` · `POST/DELETE /moderation/notes/:id/claim`    |
-| **Bans**         | `GET /moderation/users` · `POST /moderation/users/:id/ban` · `POST /moderation/users/:id/unban`                                                                                                                                            |
-| **Users**        | `GET /users` · `PATCH /users/:id/role` · `PATCH /users/:id/trust` · `DELETE /users/:id`                                                                                                                                                    |
-| **Audit**        | `GET /audit` · `GET /audit/actions`                                                                                                                                                                                                        |
-| **Social**       | `GET/POST /notes/:id/comments` · `DELETE /comments/:id` · `/notes/:id/likes` · `/notes/:id/shares`                                                                                                                                         |
-| **Live**         | `GET /events/stream` · `GET /events/public` · `GET /events/public/recent`                                                                                                                                                                  |
-| **Health**       | `GET /health` · `GET /health/ready`                                                                                                                                                                                                        |
+| Area             | Endpoints                                                                                                                                                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Auth**         | `POST /auth/register` · `POST /auth/login` · `POST /auth/refresh` · `POST /auth/logout` · `GET /auth/csrf` · `GET /auth/me` · `PATCH /auth/me` · `PATCH /auth/password`                                                                                             |
+| **Notes**        | `GET /notes/public` · `GET /notes/public/:id` · `GET /notes/mine` · `GET /notes/mine/counts` · `GET /notes/:id` · `GET /notes/:id/jobs` · `PATCH /notes/:id` · `DELETE /notes/:id` · `POST /notes/:id/post` · `POST /notes/:id/retry` · `POST /notes/:id/duplicate` |
+| **Dashboard**    | `GET /dashboard/overview`                                                                                                                                                                                                                                           |
+| **Images**       | `POST /media/sign` · `GET /notes/:id/attachments` · `POST /notes/:id/attachments` · `DELETE /notes/:id/attachments/:attachmentId`                                                                                                                                   |
+| **Waiting room** | `GET /queue` · `GET /queue/snapshot` · `GET /queue/batch` · `POST /notes/:id/queue` · `DELETE /notes/:id/queue` · `PATCH /queue/:noteId/position` · `POST /queue/post-all`                                                                                          |
+| **Moderation**   | `GET /moderation/pending` · `GET /moderation/hidden` · `POST /notes/:id/review` · `POST /moderation/notes/:id/hide` · `POST /moderation/notes/:id/unhide` · `POST /moderation/announce-now` · `POST/DELETE /moderation/notes/:id/claim`                             |
+| **Bans**         | `GET /moderation/users` · `POST /moderation/users/:id/ban` · `POST /moderation/users/:id/unban`                                                                                                                                                                     |
+| **Users**        | `GET /users` · `PATCH /users/:id/role` · `PATCH /users/:id/trust` · `DELETE /users/:id`                                                                                                                                                                             |
+| **Audit**        | `GET /audit` · `GET /audit/actions`                                                                                                                                                                                                                                 |
+| **Social**       | `GET/POST /notes/:id/comments` · `DELETE /comments/:id` · `/notes/:id/likes` · `/notes/:id/shares`                                                                                                                                                                  |
+| **Live**         | `GET /events/stream` · `GET /events/public` · `GET /events/public/recent`                                                                                                                                                                                           |
+| **Health**       | `GET /health` · `GET /health/ready`                                                                                                                                                                                                                                 |
 
 ---
 
@@ -641,7 +643,7 @@ Copy `.env.example` to `.env`. **Never commit `.env`.**
 | `pnpm build`                                   | Production build of every package                                                            |
 | `pnpm lint` · `pnpm typecheck` · `pnpm format` | Code quality                                                                                 |
 | `pnpm test`                                    | Unit tests (Vitest)                                                                          |
-| `pnpm test:smoke`                              | 185 checks against a running API (includes bans, locks, claims, dashboard)                   |
+| `pnpm test:smoke`                              | 190 checks against a running API (includes direct post, bans, locks, claims, dashboard)      |
 | `pnpm test:e2e`                                | Playwright browser tests (starts its own API on 4000 and web on 3100, stop `pnpm dev` first) |
 | `pnpm test:queue`                              | Queue timing check                                                                           |
 | `pnpm db:up` · `pnpm db:down`                  | Start or stop Postgres and Redis                                                             |
@@ -659,9 +661,9 @@ Fresh database (deletes all data): `docker compose down -v; pnpm db:up; pnpm db:
 | ---------------- | ------------------------------- | -------------------------------------------- |
 | Typecheck        | `pnpm typecheck`                | ✅ clean                                     |
 | Lint             | `pnpm lint`                     | ✅ clean                                     |
-| Unit tests       | `pnpm test`                     | ✅ 308 passing (shared 15, web 141, api 152) |
+| Unit tests       | `pnpm test`                     | ✅ 305 passing (shared 15, web 138, api 152) |
 | Web build        | `pnpm --filter @emni/web build` | ✅                                           |
-| Smoke (live API) | `pnpm test:smoke`               | ✅ 185 / 185                                 |
+| Smoke (live API) | `pnpm test:smoke`               | ✅ 190 / 190                                 |
 | Browser (E2E)    | `pnpm test:e2e`                 | ✅ 2 / 2                                     |
 
 The smoke script signs up a throwaway writer, runs the whole lifecycle (auth, queue, worker, review, trust, hide, SSE, cache, images, audit), uploads and deletes one tiny test image, then deletes the writer. Demo data is never touched.

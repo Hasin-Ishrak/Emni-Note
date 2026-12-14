@@ -283,6 +283,11 @@ export const notices = {
     user: 'Moved in the queue.',
     admin: 'A note moved in the queue.',
   },
+  NOTE_POSTED: {
+    tone: 'success',
+    user: 'Posted. Your note is on its way to a moderator.',
+    admin: 'A note was posted straight from the editor.',
+  },
   NOTE_RETRIED: {
     tone: 'success',
     user: 'Trying this note again.',

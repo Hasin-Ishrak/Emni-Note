@@ -100,6 +100,7 @@ export const AUDIT_ACTIONS = [
   'queue.recovered',
   'queue.moved',
   'note.retried',
+  'note.posted',
   'attachment.added',
   'attachment.removed',
   'notes.announced',

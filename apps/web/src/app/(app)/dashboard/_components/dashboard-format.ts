@@ -126,15 +126,6 @@ export function deskSummary(counts: DeskCounts): string {
   return `Right now you have ${list}.`;
 }
 
-/** Likes, comments and shares together. */
-export function engagementOf(note: {
-  likeCount: number;
-  commentCount: number;
-  shareCount: number;
-}): number {
-  return note.likeCount + note.commentCount + note.shareCount;
-}
-
 /**
  * Lines up daily series on one set of days, oldest first. A day missing from
  * a series counts as 0.

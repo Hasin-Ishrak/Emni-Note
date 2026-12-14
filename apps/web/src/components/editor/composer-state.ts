@@ -1,41 +1,49 @@
 import type { NoteStatus } from '@emni/shared';
 
 /**
- * The composer's staged flow, worked out from plain facts: Write, then Images,
- * then Send. Every gated button reads its state and its reason from here, so
- * the stepper, the buttons and their tooltips always agree.
+ * The composer's flow, worked out from plain facts: Write, add Images if you
+ * like, then Post. Drafts save quietly while you write, so there is no draft
+ * button. Every gated button reads its state and reason from here, so the
+ * stepper, the buttons and their tooltips always agree.
  *
  * Copy rule: no underscores, hyphens or dashes in any sentence below.
  */
 
 export const TITLE_MIN = 3;
 export const TITLE_MAX = 200;
+/** Title used when a draft is saved before the writer has given it one. */
+export const UNTITLED = 'Untitled note';
 
-/** Statuses that may join the waiting room. */
-export const QUEUEABLE: readonly NoteStatus[] = ['DRAFT', 'FAILED'];
+/** Statuses a writer may post (or post again) from the composer. */
+export const POSTABLE: readonly NoteStatus[] = ['DRAFT', 'FAILED'];
+/** @deprecated Same as POSTABLE; kept for older imports. */
+export const QUEUEABLE = POSTABLE;
 /** Statuses in which the writer may change a note's images. */
 export const IMAGE_EDITABLE: readonly NoteStatus[] = ['DRAFT', 'FAILED'];
 
-export function isQueueable(status: NoteStatus | null | undefined): boolean {
-  return !status || QUEUEABLE.includes(status);
+export function isPostable(status: NoteStatus | null | undefined): boolean {
+  return !status || POSTABLE.includes(status);
 }
+/** @deprecated Use isPostable. */
+export const isQueueable = isPostable;
 
 export function canEditImages(status: NoteStatus | null | undefined): boolean {
   return !status || IMAGE_EDITABLE.includes(status);
 }
 
 export interface ComposerFacts {
-  /** The note exists on the server. */
-  hasId: boolean;
   status: NoteStatus | null;
   title: string;
   /** The body holds at least one visible character. */
   hasBody: boolean;
   /** Title, kind or body differ from the last save. */
   dirty: boolean;
+  /** A save (autosave or update) is running. */
   saving: boolean;
+  /** Post is running: saving, uploading photos, then sending. */
+  posting: boolean;
   savedImages: number;
-  /** Photos picked but not saved yet, including ones whose save failed. */
+  /** Photos picked and waiting on this device until Post. */
   stagedImages: number;
   /** Some photos are uploading right now. */
   uploading: boolean;
@@ -52,7 +60,7 @@ const shut = (reason: string): Gate => ({ enabled: false, reason });
 
 export function titleProblem(title: string): string | null {
   const length = title.trim().length;
-  if (length === 0) return 'Add a title to save.';
+  if (length === 0) return 'Add a title to post.';
   if (length < TITLE_MIN) return `A title needs at least ${TITLE_MIN} characters.`;
   if (length > TITLE_MAX) return `Keep the title within ${TITLE_MAX} characters.`;
   return null;
@@ -62,30 +70,19 @@ export function isTextValid(title: string, hasBody: boolean): boolean {
   return titleProblem(title) === null && hasBody;
 }
 
-/** "Save draft": lights up once the text is valid and something changed. */
-export function saveGate(facts: ComposerFacts): Gate {
-  if (facts.saving) return shut('Saving your words now.');
-  const problem = titleProblem(facts.title);
-  if (problem) return shut(problem);
-  if (!facts.hasBody) return shut('Write a few words to save.');
-  if (!facts.dirty) return shut('Everything is saved.');
-  return open;
-}
-
-/** The images section opens once the note has been saved, while it is still on the desk. */
-export function imagesGate(facts: Pick<ComposerFacts, 'hasId' | 'status'>): Gate {
-  if (!facts.hasId) return shut('Save your draft first, then add images.');
+/** Images open from the start, and stay open until the note is sent. */
+export function imagesGate(facts: Pick<ComposerFacts, 'status'>): Gate {
   if (!canEditImages(facts.status)) {
-    return shut('Images are settled once a note is sent. They stay as they are.');
+    return shut('Images stay as they are once a note is sent.');
   }
   return open;
 }
 
-/** Why a note that is already out of the desk cannot join the waiting room. */
+/** Why a note that has already left the desk cannot be posted again. */
 export function sentReason(status: NoteStatus): string {
   switch (status) {
     case 'PENDING_REVIEW':
-      return 'Already sent. It is waiting for a moderator.';
+      return 'Already posted. It is waiting for a moderator.';
     case 'QUEUED':
       return 'Already in the waiting room.';
     case 'PUBLISHING':
@@ -95,23 +92,48 @@ export function sentReason(status: NoteStatus): string {
     case 'REJECTED':
       return 'Notes that were sent back stay as they are.';
     default:
-      return 'This note cannot join the waiting room right now.';
+      return 'This note cannot be posted right now.';
   }
 }
 
-/** "Add to the waiting room": saved, nothing unsaved, no photos left to save. */
-export function sendGate(facts: ComposerFacts): Gate {
-  if (facts.status && !isQueueable(facts.status)) return shut(sentReason(facts.status));
-  if (!facts.hasId) return shut('Save your draft first.');
-  if (!isTextValid(facts.title, facts.hasBody)) return shut('Add a title and a few words first.');
-  if (facts.saving) return shut('Saving your words now.');
-  if (facts.dirty) return shut('Save your latest changes first.');
-  if (facts.uploading) return shut('Wait for your photos to finish saving.');
-  if (facts.stagedImages > 0) return shut('Save or remove the photos you added first.');
+/** "Post": a title, a few words, and nothing still running. No other step needed. */
+export function postGate(facts: ComposerFacts): Gate {
+  if (facts.status && !isPostable(facts.status)) return shut(sentReason(facts.status));
+  if (facts.posting) return shut('Posting your note now.');
+  const problem = titleProblem(facts.title);
+  if (problem) return shut(problem);
+  if (!facts.hasBody) return shut('Write a few words to post.');
+  if (facts.uploading) return shut('Wait for your photos to finish.');
   return open;
 }
 
-export type StepId = 'write' | 'images' | 'send';
+/** "Update post": for a note waiting for review that no moderator has opened yet. */
+export function updateGate(facts: ComposerFacts): Gate {
+  if (facts.saving) return shut('Saving your changes now.');
+  const problem = titleProblem(facts.title);
+  if (problem) return shut(problem);
+  if (!facts.hasBody) return shut('Write a few words first.');
+  if (!facts.dirty) return shut('Nothing changed yet.');
+  return open;
+}
+
+/** Drafts save themselves: only while the note is still on the desk and something was typed. */
+export function shouldAutosave(
+  facts: Pick<ComposerFacts, 'status' | 'dirty' | 'title' | 'hasBody'>,
+): boolean {
+  if (!isPostable(facts.status)) return false;
+  if (!facts.dirty) return false;
+  return facts.title.trim().length > 0 || facts.hasBody;
+}
+
+/** The title a quiet save sends: the writer's own, or a placeholder until it is long enough. */
+export function autosaveTitle(title: string): string {
+  const trimmed = title.trim();
+  if (trimmed.length < TITLE_MIN) return UNTITLED;
+  return trimmed.slice(0, TITLE_MAX);
+}
+
+export type StepId = 'write' | 'images' | 'post';
 /**
  * complete: done. current: needs the writer now. optional: open, nothing needed.
  * upcoming: not reachable yet.
@@ -125,74 +147,56 @@ export interface ComposerStep {
   hint: string;
 }
 
-function photosSaved(count: number): string {
-  return count === 1 ? '1 photo saved' : `${count} photos saved`;
+function photoCount(count: number): string {
+  return count === 1 ? '1 photo' : `${count} photos`;
 }
 
 export function deriveSteps(facts: ComposerFacts): ComposerStep[] {
   const textValid = isTextValid(facts.title, facts.hasBody);
-  const writeDone = facts.hasId && !facts.dirty && textValid;
+  const sent = Boolean(facts.status) && !isPostable(facts.status);
   const write: ComposerStep = {
     id: 'write',
     label: 'Write',
-    state: writeDone ? 'complete' : 'current',
-    hint: writeDone ? 'Saved' : facts.hasId ? 'Unsaved changes' : 'Title and words',
+    state: textValid || sent ? 'complete' : 'current',
+    hint: textValid || sent ? 'Ready' : 'Title and words',
   };
 
-  let images: ComposerStep;
-  const imagesOpen = imagesGate(facts).enabled;
-  if (!facts.hasId) {
-    images = { id: 'images', label: 'Images', state: 'upcoming', hint: 'After your first save' };
-  } else if (!imagesOpen) {
-    images = {
-      id: 'images',
-      label: 'Images',
+  const photos = facts.savedImages + facts.stagedImages;
+  const images: ComposerStep = !imagesGate(facts).enabled
+    ? {
+        id: 'images',
+        label: 'Images',
+        state: 'complete',
+        hint: facts.savedImages > 0 ? photoCount(facts.savedImages) : 'None added',
+      }
+    : facts.uploading
+      ? { id: 'images', label: 'Images', state: 'current', hint: 'Uploading…' }
+      : photos > 0
+        ? { id: 'images', label: 'Images', state: 'complete', hint: `${photoCount(photos)} added` }
+        : { id: 'images', label: 'Images', state: 'optional', hint: 'Optional' };
+
+  let post: ComposerStep;
+  if (sent) {
+    post = {
+      id: 'post',
+      label: 'Post',
       state: 'complete',
-      hint: facts.savedImages > 0 ? photosSaved(facts.savedImages) : 'None added',
+      hint: facts.status === 'PENDING_REVIEW' ? 'Waiting for review' : 'Posted',
     };
-  } else if (facts.uploading) {
-    images = { id: 'images', label: 'Images', state: 'current', hint: 'Saving photos…' };
-  } else if (facts.stagedImages > 0) {
-    images = { id: 'images', label: 'Images', state: 'current', hint: 'Photos to save' };
-  } else if (facts.savedImages > 0) {
-    images = {
-      id: 'images',
-      label: 'Images',
-      state: 'complete',
-      hint: photosSaved(facts.savedImages),
-    };
+  } else if (postGate(facts).enabled) {
+    post = { id: 'post', label: 'Post', state: 'current', hint: 'Ready when you are' };
   } else {
-    images = { id: 'images', label: 'Images', state: 'optional', hint: 'Optional' };
+    post = { id: 'post', label: 'Post', state: 'upcoming', hint: 'After writing' };
   }
 
-  let send: ComposerStep;
-  if (facts.status && !isQueueable(facts.status)) {
-    send = {
-      id: 'send',
-      label: 'Send',
-      state: 'complete',
-      hint: facts.status === 'PENDING_REVIEW' ? 'Waiting for review' : 'Sent',
-    };
-  } else if (sendGate(facts).enabled) {
-    send = { id: 'send', label: 'Send', state: 'current', hint: 'Ready when you are' };
-  } else {
-    send = { id: 'send', label: 'Send', state: 'upcoming', hint: 'After saving' };
-  }
-
-  return [write, images, send];
+  return [write, images, post];
 }
 
-/** The leave dialog's description, for unsaved words, unsaved photos, or both. */
-export function leaveCopy({ dirty, staged }: { dirty: boolean; staged: number }): string {
-  if (dirty && staged > 0) {
-    return 'Your unsaved words and the photos you have not saved will be let go. The saved version stays on your desk.';
-  }
-  if (staged > 0) {
-    return staged === 1
-      ? 'The photo you added but did not save will be let go. Everything else is safe.'
-      : 'The photos you added but did not save will be let go. Everything else is safe.';
-  }
-  return 'The words you wrote since your last save will be let go. The saved version stays on your desk.';
+/** The leave dialog's description: only photos can be lost, words save themselves. */
+export function leaveCopy({ staged }: { staged: number }): string {
+  return staged === 1
+    ? 'The photo you added is only on this device until you post. Leaving lets it go. Your words are saved.'
+    : 'The photos you added are only on this device until you post. Leaving lets them go. Your words are saved.';
 }
 
 const timeFormat = new Intl.DateTimeFormat('en-GB', {
@@ -214,6 +218,7 @@ export function savedLabel(savedAt: string | number | Date, now: number = Date.n
   if (seconds < 45) return 'Saved just now';
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return `Saved ${minutes} min ago`;
-  if (new Date(now).toDateString() === at.toDateString()) return `Saved at ${timeFormat.format(at)}`;
+  if (new Date(now).toDateString() === at.toDateString())
+    return `Saved at ${timeFormat.format(at)}`;
   return `Saved ${dateFormat.format(at)}`;
 }

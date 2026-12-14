@@ -1,27 +1,11 @@
 'use client';
 
-import {
-  useCallback,
-  useDeferredValue,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from 'react';
+import { useCallback, useDeferredValue, useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { MotionConfig, motion } from 'framer-motion';
-import {
-  AlertCircle,
-  ArrowLeft,
-  Eye,
-  EyeOff,
-  Hourglass,
-  Info,
-  Save,
-  X,
-} from 'lucide-react';
+import { AlertCircle, ArrowLeft, Eye, EyeOff, Hourglass, Info, Save, Send, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   MAX_NOTE_IMAGES,
@@ -31,6 +15,7 @@ import {
   type NoteSummaryDto,
 } from '@emni/shared';
 import {
+  addNoteAttachment,
   createNote,
   errorHint,
   errorMessage,
@@ -38,7 +23,8 @@ import {
   getNote,
   getNoteAttachments,
   isApiError,
-  queueNote,
+  postNote,
+  signMediaUpload,
   updateNote,
 } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
@@ -52,22 +38,21 @@ import { QueryError } from '@/components/query-error';
 import { StatusBadge } from '@/components/status-badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetTitle,
-} from '@/components/ui/sheet';
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { describeMediaErrorParts } from '@/components/media/media-errors';
 import { useStagedImages } from '@/components/media/use-staged-images';
 import type { GalleryImage } from '@/components/notes/note-gallery';
 import { ComposerStepper } from './composer-stepper';
 import {
+  UNTITLED,
+  autosaveTitle,
   deriveSteps,
   imagesGate,
+  isPostable,
   leaveCopy,
-  saveGate,
-  sendGate,
+  postGate,
+  shouldAutosave,
+  updateGate,
   type ComposerFacts,
   type StepId,
 } from './composer-state';
@@ -105,11 +90,20 @@ const PREVIEW_PREF_KEY = 'emni.composer.preview';
 const SECTION_IDS: Record<StepId, string> = {
   write: 'compose-write',
   images: 'compose-images',
-  send: 'compose-send',
+  post: 'compose-post',
 };
 
+/** How long typing must pause before a draft saves itself. */
+const AUTOSAVE_DELAY_MS = 1200;
+
+/** A placeholder title saved by autosave reads as an empty title field. */
+function initialTitle(note?: NoteDto): string {
+  if (!note) return '';
+  return note.status === 'DRAFT' && note.title === UNTITLED ? '' : note.title;
+}
+
 /**
- * The composer: Write, then Images, then Send. Loads the note (polling while it
+ * The composer: Write, add Images if you like, then Post. Drafts save quietly. Loads the note (polling while it
  * waits for review so a moderator's claim locks it promptly) and hands over to
  * the read only view whenever the server says the note cannot change.
  */
@@ -176,29 +170,27 @@ function usePreviewPreference(): [boolean, (value: boolean) => void] {
   return [value, update];
 }
 
-function Composer({
-  note,
-  onCreated,
-}: {
-  note?: NoteDto;
-  onCreated: (note: NoteDto) => void;
-}) {
+function Composer({ note, onCreated }: { note?: NoteDto; onCreated: (note: NoteDto) => void }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const noteId = note?.id;
   const statusId = useId();
-  const sendReasonId = useId();
+  const postReasonId = useId();
   const focusEditor = useRef<(() => void) | null>(null);
 
-  const [title, setTitle] = useState(note?.title ?? '');
+  const [title, setTitle] = useState(() => initialTitle(note));
   const [content, setContent] = useState(note?.content ?? '');
   const [category, setCategory] = useState<NoteCategory>(note?.category ?? 'DAILY');
   const [baseline, setBaseline] = useState<Snapshot>(() => ({
-    title: note?.title ?? '',
+    title: initialTitle(note),
     content: note?.content ?? '',
     category: note?.category ?? 'DAILY',
   }));
+  const [saving, setSaving] = useState(false);
+  const [posting, setPosting] = useState(false);
+  const [autosaveFailed, setAutosaveFailed] = useState(false);
+  const [imagesUnavailable, setImagesUnavailable] = useState(false);
   const [titleError, setTitleError] = useState<string | null>(null);
   const [contentError, setContentError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -276,83 +268,218 @@ function Composer({
     void queryClient.invalidateQueries({ queryKey: queryKeys.dashboardOverview });
   }, [queryClient]);
 
-  const saveMutation = useMutation({
-    mutationFn: (payload: Snapshot) =>
-      noteId ? updateNote(noteId, payload) : createNote(payload),
-    onSuccess: ({ note: saved, notice }, payload) => {
-      queryClient.setQueryData(queryKeys.note(saved.id), saved);
-      markStale();
-      // What was sent is now the saved version; anything typed since stays unsaved.
-      setBaseline(payload);
-      if (noteId) {
-        toast.success(notice?.text ?? 'Changes saved.');
-      } else {
-        toast.success(notice?.text ?? 'Draft saved.', {
-          description: 'Images are open now, if you want to add some.',
-        });
-        onCreated(saved);
+  /* ------------------------------------------------------------ saving */
+
+  const idRef = useRef<string | undefined>(noteId);
+  useEffect(() => {
+    if (noteId) idRef.current = noteId;
+  }, [noteId]);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const inflight = useRef<Promise<NoteDto> | null>(null);
+  const posted = useRef(false);
+
+  /**
+   * Saves the note (creating it the first time) and waits for any save already
+   * running, so two saves never race and a new note is created only once.
+   */
+  const persist = useCallback(
+    async (snapshot: Snapshot, sendTitle: string): Promise<NoteDto> => {
+      while (inflight.current) await inflight.current.catch(() => null);
+      const id = idRef.current;
+      const payload = {
+        title: sendTitle,
+        content: snapshot.content || '<p></p>',
+        category: snapshot.category,
+      };
+      const run = (async () => {
+        const { note: saved } = id ? await updateNote(id, payload) : await createNote(payload);
+        queryClient.setQueryData(queryKeys.note(saved.id), saved);
+        if (!id) {
+          idRef.current = saved.id;
+          // Only rewrite the address while the writer is still here.
+          if (mounted.current) onCreated(saved);
+        }
+        if (mounted.current) {
+          setBaseline(snapshot);
+          setAutosaveFailed(false);
+        }
+        markStale();
+        return saved;
+      })();
+      inflight.current = run;
+      setSaving(true);
+      try {
+        return await run;
+      } finally {
+        if (inflight.current === run) {
+          inflight.current = null;
+          if (mounted.current) setSaving(false);
+        }
       }
     },
-    onError: handleWriteError,
-  });
-
-  const queueMutation = useMutation({
-    mutationFn: () => queueNote(noteId as string),
-    onSuccess: (notice) => {
-      markStale();
-      void queryClient.invalidateQueries({ queryKey: ['notes'] });
-      toast.success(notice?.text ?? 'Added to the waiting room.');
-      router.push('/dashboard/queue');
-    },
-    onError: handleWriteError,
-  });
+    [markStale, onCreated, queryClient],
+  );
 
   /* ------------------------------------------------------------ gates */
 
   const facts: ComposerFacts = {
-    hasId: Boolean(noteId),
     status,
     title,
     hasBody: bodyHasText,
     dirty,
-    saving: saveMutation.isPending,
+    saving,
+    posting,
     savedImages: attachments.length,
     stagedImages: staged.items.length,
     uploading: staged.busy,
   };
   const steps = deriveSteps(facts);
-  const save = saveGate(facts);
-  const send = sendGate(facts);
+  const post = postGate(facts);
+  const update = updateGate(facts);
   const images = imagesGate(facts);
+  const onDesk = isPostable(status);
+  const autosaveOn = !lock.locked && !posting && onDesk;
 
-  const handleSave = useCallback(() => {
+  /** Latest values for timers, unmount and page hide, which must never read stale text. */
+  const latest = useRef({ title, content, category, facts, autosaveOn });
+  latest.current = { title, content, category, facts, autosaveOn };
+
+  const autosaveNow = useCallback(() => {
+    const now = latest.current;
+    if (posted.current || !now.autosaveOn || !shouldAutosave(now.facts)) return;
+    persist(
+      { title: now.title.trim(), content: now.content, category: now.category },
+      autosaveTitle(now.title),
+    ).catch((error: unknown) => {
+      if (
+        isApiError(error) &&
+        ['NOTE_IN_REVIEW', 'NOTE_LOCKED', 'USER_BANNED'].includes(error.code)
+      ) {
+        handleWriteError(error);
+        return;
+      }
+      if (mounted.current) setAutosaveFailed(true);
+    });
+  }, [handleWriteError, persist]);
+
+  // Drafts save themselves a moment after typing stops.
+  useEffect(() => {
+    if (!autosaveOn || !shouldAutosave(facts) || saving) return;
+    const timer = window.setTimeout(autosaveNow, AUTOSAVE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+    // facts is rebuilt every render from these values.
+  }, [autosaveOn, title, content, category, dirty, saving, autosaveNow]);
+
+  // Going back or to another page keeps a half written note: it waits in the waiting room.
+  useEffect(() => {
+    const onHide = () => autosaveNow();
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      window.removeEventListener('pagehide', onHide);
+      autosaveNow();
+    };
+  }, [autosaveNow]);
+
+  /* ------------------------------------------------------------- post */
+
+  const validate = useCallback((): Snapshot | null => {
     setTitleError(null);
     setContentError(null);
     setFormError(null);
-    if (!save.enabled) return;
     const payload: Snapshot = { title: title.trim(), content, category };
     const parsed = createNoteSchema.safeParse(payload);
     if (!parsed.success) {
       const flat = parsed.error.flatten().fieldErrors;
       setTitleError(flat.title?.[0] ?? null);
       setContentError(flat.content?.[0] ?? null);
-      return;
+      return null;
     }
-    saveMutation.mutate(payload);
-  }, [save.enabled, title, content, category, saveMutation]);
+    return payload;
+  }, [title, content, category]);
 
-  // Ctrl S or Cmd S saves while writing.
-  const saveRef = useRef(handleSave);
+  const handlePost = useCallback(async () => {
+    if (!post.enabled) return;
+    const payload = validate();
+    if (!payload) return;
+    setPosting(true);
+    try {
+      const saved = await persist(payload, payload.title);
+      const id = saved.id;
+
+      if (staged.items.length > 0) {
+        const summary = await staged.uploadAll({
+          getSignature: async () => {
+            try {
+              return await signMediaUpload();
+            } catch (error) {
+              if (isApiError(error) && error.code === 'MEDIA_NOT_CONFIGURED') {
+                setImagesUnavailable(true);
+              }
+              throw error;
+            }
+          },
+          register: async (image) => {
+            await addNoteAttachment(id, {
+              publicId: image.publicId,
+              originalName: image.originalName,
+            });
+            await queryClient.invalidateQueries({ queryKey: attachmentsKey(id) });
+          },
+        });
+        if (summary.failed > 0) {
+          toast.error(
+            summary.failed === 1
+              ? 'One photo did not upload.'
+              : `${summary.failed} photos did not upload.`,
+            { description: 'Your note is saved. Remove those photos or press Post again.' },
+          );
+          return;
+        }
+      }
+
+      const notice = await postNote(id);
+      posted.current = true;
+      void queryClient.invalidateQueries({ queryKey: ['notes'] });
+      markStale();
+      toast.success(notice?.text ?? 'Posted. Your note is on its way to a moderator.');
+      router.push('/dashboard/posts');
+    } catch (error) {
+      handleWriteError(error);
+    } finally {
+      if (mounted.current) setPosting(false);
+    }
+  }, [post.enabled, validate, persist, staged, queryClient, markStale, router, handleWriteError]);
+
+  const handleUpdate = useCallback(async () => {
+    if (!update.enabled) return;
+    const payload = validate();
+    if (!payload) return;
+    try {
+      await persist(payload, payload.title);
+      toast.success('Changes saved. The moderator will see the new version.');
+    } catch (error) {
+      handleWriteError(error);
+    }
+  }, [update.enabled, validate, persist, handleWriteError]);
+
+  // Ctrl S or Cmd S saves straight away.
+  const saveNowRef = useRef<() => void>(() => undefined);
   useEffect(() => {
-    saveRef.current = handleSave;
-  }, [handleSave]);
+    saveNowRef.current = onDesk ? autosaveNow : () => void handleUpdate();
+  }, [onDesk, autosaveNow, handleUpdate]);
   useEffect(() => {
     if (lock.locked) return;
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
       if (event.key.toLowerCase() !== 's') return;
       event.preventDefault();
-      saveRef.current();
+      saveNowRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -395,7 +522,13 @@ function Composer({
 
   /* -------------------------------------------------------- leave guard */
 
-  useLeaveGuard(!lock.locked && (dirty || staged.items.length > 0), setLeaveHref);
+  // Words save themselves on the desk. Only photos on this device, or unposted
+  // changes to a note waiting for review, would be lost by leaving.
+  const unsavedReviewEdits = !onDesk && dirty;
+  useLeaveGuard(
+    !lock.locked && !posting && (staged.items.length > 0 || unsavedReviewEdits),
+    setLeaveHref,
+  );
 
   /* ------------------------------------------------------------ preview */
 
@@ -452,7 +585,14 @@ function Composer({
         note={note}
         reason={lock.reason}
         attachments={attachments}
-        article={{ ...article, title: note.title, content: note.content, category: note.category, excerpt: note.excerpt, images: attachments }}
+        article={{
+          ...article,
+          title: note.title,
+          content: note.content,
+          category: note.category,
+          excerpt: note.excerpt,
+          images: attachments,
+        }}
         card={{ ...card, title: note.title, excerpt: note.excerpt, category: note.category }}
       />
     );
@@ -465,7 +605,7 @@ function Composer({
   const minutes = readingMinutes(words);
   const failure =
     status === 'FAILED' && note?.lastErrorCode ? describeMediaErrorParts(note.lastErrorCode) : null;
-  const showSaveReason = !save.enabled && dirty && !saveMutation.isPending;
+  const showUpdateReason = !onDesk && !update.enabled && dirty && !saving;
 
   const goToStep = (step: StepId) => {
     const target = document.getElementById(SECTION_IDS[step]);
@@ -596,7 +736,7 @@ function Composer({
                   value={category}
                   onChange={(value) => setCategory(value)}
                   options={KINDS}
-                  disabled={saveMutation.isPending}
+                  disabled={posting}
                 />
                 <p className="text-xs text-muted-foreground">{KIND_HINTS[category]}</p>
               </div>
@@ -614,7 +754,10 @@ function Composer({
                 toolbarClassName="top-[4.5rem] lg:top-4"
               />
               {contentError && (
-                <p role="alert" className="mx-auto mb-3 max-w-prose px-3 text-xs font-medium text-destructive">
+                <p
+                  role="alert"
+                  className="mx-auto mb-3 max-w-prose px-3 text-xs font-medium text-destructive"
+                >
                   {contentError}
                 </p>
               )}
@@ -624,31 +767,38 @@ function Composer({
               <div className="flex items-center gap-3">
                 <div className="min-w-0 flex-1">
                   <SaveState
-                    saving={saveMutation.isPending}
+                    saving={saving}
                     dirty={dirty}
-                    savedAt={noteId ? (note?.updatedAt ?? null) : null}
+                    autosave={onDesk}
+                    failed={autosaveFailed}
+                    savedAt={idRef.current ? (note?.updatedAt ?? null) : null}
                   />
                   <p className="mt-0.5 flex flex-wrap gap-x-3 text-2xs tabular-nums text-muted-foreground">
                     <span>{words === 1 ? '1 word' : `${words} words`}</span>
                     <span>{minutes === 0 ? 'Under a minute to read' : `${minutes} min read`}</span>
                   </p>
                 </div>
-                <GatedButton
-                  gate={save}
-                  pending={saveMutation.isPending}
-                  pendingLabel="Saving…"
-                  onClick={handleSave}
-                  describedBy={showSaveReason ? statusId : undefined}
-                  hint="Ctrl S saves too."
-                  icon={<Save aria-hidden="true" />}
-                >
-                  {status && status !== 'DRAFT' ? 'Save changes' : 'Save draft'}
-                </GatedButton>
+                {!onDesk && (
+                  <GatedButton
+                    gate={update}
+                    pending={saving}
+                    pendingLabel="Saving…"
+                    onClick={() => void handleUpdate()}
+                    describedBy={showUpdateReason ? statusId : undefined}
+                    hint="Ctrl S saves too."
+                    icon={<Save aria-hidden="true" />}
+                  >
+                    Update post
+                  </GatedButton>
+                )}
               </div>
-              {showSaveReason && (
-                <p id={statusId} className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+              {showUpdateReason && (
+                <p
+                  id={statusId}
+                  className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground"
+                >
                   <Info className="size-3.5 shrink-0" aria-hidden="true" />
-                  {save.reason}
+                  {update.reason}
                 </p>
               )}
             </footer>
@@ -663,57 +813,72 @@ function Composer({
               loading={Boolean(noteId) && attachmentsQuery.isPending && !note?.attachments}
               staged={staged}
               max={MAX_NOTE_IMAGES}
+              unavailable={imagesUnavailable}
               onWriteError={handleWriteError}
             />
           </motion.div>
 
-          {/* Send */}
-          <motion.section
-            {...reveal(3)}
-            id={SECTION_IDS.send}
-            aria-labelledby="compose-send-title"
-            className={cn(
-              'scroll-mt-28 rounded-2xl border p-5 transition-colors duration-300 sm:p-6',
-              send.enabled
-                ? 'border-brand/30 bg-brand-soft/30 shadow-soft'
-                : 'border-border/80 bg-card/50',
-            )}
-          >
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <h2 id="compose-send-title" className="font-serif text-xl font-medium tracking-tight">
-                  Send
-                </h2>
-                <p className="mt-1 max-w-md text-sm leading-relaxed text-muted-foreground">
-                  Your note waits its turn in the{' '}
-                  <Link
-                    href="/dashboard/queue"
-                    className="text-brand underline decoration-brand/40 underline-offset-4 hover:decoration-brand"
+          {/* Post */}
+          {onDesk && (
+            <motion.section
+              {...reveal(3)}
+              id={SECTION_IDS.post}
+              aria-labelledby="compose-post-title"
+              className={cn(
+                'scroll-mt-28 rounded-2xl border p-5 transition-colors duration-300 sm:p-6',
+                post.enabled
+                  ? 'border-brand/30 bg-brand-soft/30 shadow-soft'
+                  : 'border-border/80 bg-card/50',
+              )}
+            >
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <h2
+                    id="compose-post-title"
+                    className="font-serif text-xl font-medium tracking-tight"
                   >
-                    waiting room
-                  </Link>
-                  . From there, notes go out one by one.
-                </p>
+                    Post
+                  </h2>
+                  <p className="mt-1 max-w-md text-sm leading-relaxed text-muted-foreground">
+                    {staged.items.length > 0
+                      ? 'Your photos upload, then your note goes to a moderator. Once approved, readers see it.'
+                      : 'Your note goes to a moderator. Once approved, readers see it.'}
+                  </p>
+                </div>
+                <GatedButton
+                  gate={post}
+                  pending={posting}
+                  pendingLabel={staged.busy ? 'Uploading photos…' : 'Posting…'}
+                  onClick={() => void handlePost()}
+                  describedBy={post.enabled ? undefined : postReasonId}
+                  hint="Sends it for review now. No other step needed."
+                  icon={<Send aria-hidden="true" />}
+                  className="w-full sm:w-auto"
+                >
+                  {status === 'FAILED' ? 'Post again' : 'Post'}
+                </GatedButton>
               </div>
-              <GatedButton
-                gate={send}
-                pending={queueMutation.isPending}
-                pendingLabel="Adding…"
-                onClick={() => queueMutation.mutate()}
-                describedBy={send.enabled ? undefined : sendReasonId}
-                hint="It joins the waiting room. You can still take it out there."
-                icon={<Hourglass aria-hidden="true" />}
-              >
-                Add to the waiting room
-              </GatedButton>
-            </div>
-            {!send.enabled && send.reason && (
-              <p id={sendReasonId} className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
-                <Info className="size-3.5 shrink-0" aria-hidden="true" />
-                {send.reason}
+              {!post.enabled && post.reason && (
+                <p
+                  id={postReasonId}
+                  className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground"
+                >
+                  <Info className="size-3.5 shrink-0" aria-hidden="true" />
+                  {post.reason}
+                </p>
+              )}
+              <p className="mt-3 text-xs text-muted-foreground">
+                Leaving before you post?{' '}
+                <Link
+                  href="/dashboard/queue"
+                  className="text-brand underline decoration-brand/40 underline-offset-4 hover:decoration-brand"
+                >
+                  Your unfinished notes
+                </Link>{' '}
+                wait in the waiting room.
               </p>
-            )}
-          </motion.section>
+            </motion.section>
+          )}
         </div>
 
         {sideOpen && (
@@ -773,8 +938,12 @@ function Composer({
       <ConfirmDialog
         open={leaveHref !== null}
         onOpenChange={(open) => !open && setLeaveHref(null)}
-        title="Leave without saving?"
-        description={leaveCopy({ dirty, staged: staged.items.length })}
+        title={staged.items.length > 0 ? 'Leave your photos behind?' : 'Leave without saving?'}
+        description={
+          staged.items.length > 0
+            ? leaveCopy({ staged: staged.items.length })
+            : 'Your latest changes have not been saved. The version waiting for review stays as it is.'
+        }
         confirmLabel="Leave anyway"
         cancelLabel="Keep writing"
         destructive
@@ -790,7 +959,11 @@ function Composer({
 
 function ComposerSkeleton() {
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-5" aria-busy="true" aria-label="Loading your note">
+    <div
+      className="mx-auto w-full max-w-4xl space-y-5"
+      aria-busy="true"
+      aria-label="Loading your note"
+    >
       <div className="flex items-center justify-between">
         <Skeleton className="h-11 w-32" />
         <Skeleton className="h-11 w-28" />

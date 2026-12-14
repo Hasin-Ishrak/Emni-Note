@@ -1,4 +1,4 @@
-﻿import { expect, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
 const API = process.env.SMOKE_API_URL ?? 'http://localhost:4000/api/v1';
 
@@ -17,10 +17,7 @@ async function apiLogin(
 }
 
 test.describe('publish lifecycle', () => {
-  test('author queues a note, sends it, admin approves, reader sees it', async ({
-    page,
-    request,
-  }) => {
+  test('author posts a note, admin approves, reader sees it', async ({ page, request }) => {
     const email = uniqueEmail('e2e.author');
     const password = 'Password123!';
     const title = `E2E note ${Date.now()}`;
@@ -37,30 +34,21 @@ test.describe('publish lifecycle', () => {
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
 
-    await page.getByRole('link', { name: 'Write a note', exact: true }).click();
-    await expect(page).toHaveURL(/\/dashboard\/notes\/new$/);
+    await page.goto('/dashboard/notes/new');
     await page.getByRole('textbox', { name: 'Note title' }).fill(title);
     await page
       .getByRole('textbox', { name: 'Note content' })
       .fill('Written by the end-to-end suite.');
 
-    // Staged flow: the waiting room stays faded until the draft is saved.
-    const send = page.getByRole('button', { name: 'Add to the waiting room' });
-    await expect(send).toHaveAttribute('aria-disabled', 'true');
-    await page.getByRole('button', { name: 'Save draft' }).click();
-    // The first save swaps the address in place to the note's edit page.
-    await expect(page).toHaveURL(/\/dashboard\/notes\/[^/]+\/edit$/);
-    await expect(send).not.toHaveAttribute('aria-disabled', 'true');
-    await send.click();
+    // One step: Post is faded until there is a title and words, then sends it for review.
+    const post = page.getByRole('button', { name: 'Post', exact: true });
+    await expect(page.getByRole('button', { name: 'Save draft' })).toHaveCount(0);
+    await expect(post).not.toHaveAttribute('aria-disabled', 'true');
+    // Images are open before anything is saved.
+    await expect(page.getByText('Save your draft first')).toHaveCount(0);
+    await post.click();
 
-    await expect(page).toHaveURL(/\/dashboard\/queue$/);
-    await expect(page.getByText(title)).toBeVisible();
-
-    await page.getByRole('button', { name: /Send all/ }).click();
-    await page.getByRole('button', { name: 'Send them' }).click();
-    await expect(page.getByText(/on their way|Sending now|Nothing waiting/).first()).toBeVisible({
-      timeout: 15_000,
-    });
+    await expect(page).toHaveURL(/\/dashboard\/posts/);
 
     // Admin approves through the API, then the public page must show the note.
     await apiLogin(request, 'admin@gmail.com', '1234');

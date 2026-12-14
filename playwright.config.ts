@@ -25,13 +25,13 @@ export default defineConfig({
     {
       command: 'pnpm --filter @emni/api dev',
       url: `${apiUrl}/health`,
-      reuseExistingServer: false,
+      reuseExistingServer: !process.env.CI,
       timeout: 180_000,
     },
     {
       command: 'pnpm --filter @emni/web dev',
       url: baseURL,
-      reuseExistingServer: false,
+      reuseExistingServer: !process.env.CI,
       timeout: 180_000,
     },
   ],

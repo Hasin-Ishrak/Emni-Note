@@ -158,7 +158,7 @@ export function ImageUploader({
               <span id={hintId} className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
                 {full
                   ? 'Remove one to add another.'
-                  : `Drop them here or choose from your device. JPG, PNG, WebP or GIF, up to 5 MB each. Nothing is saved until you press Save photos.`}
+                  : `Drop them here or choose from your device. JPG, PNG, WebP or GIF, up to 5 MB each. They upload when you post.`}
               </span>
             </span>
           </button>
@@ -361,7 +361,7 @@ function StagedTile({ item, onRemove }: { item: StagedImage; onRemove: () => voi
       {parts && (
         <p className="border-t border-signal/30 bg-signal-soft px-3 py-2 text-2xs leading-snug text-signal">
           <span className="font-medium">{parts.title}</span> {parts.reason}{' '}
-          {retryable ? 'Press Save photos to try again.' : parts.hint}
+          {retryable ? 'Press Post to try again.' : parts.hint}
         </p>
       )}
     </TileFrame>

@@ -912,6 +912,12 @@ export async function releaseReview(noteId: string): Promise<void> {
   await request<unknown>(`/moderation/notes/${noteId}/claim`, { method: 'DELETE' });
 }
 
+/** `POST /notes/:id/post`. Sends one note now: through the publish worker, then live or to review. */
+export async function postNote(noteId: string): Promise<ApiNotice | undefined> {
+  const res = await request<unknown>(`/notes/${noteId}/post`, { method: 'POST', body: {} });
+  return res.notice;
+}
+
 /** `POST /notes/:id/duplicate`. Copies a locked note's title, text and kind into a new draft. */
 export async function duplicateNote(
   noteId: string,

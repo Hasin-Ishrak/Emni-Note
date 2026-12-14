@@ -8,6 +8,10 @@ import { savedLabel } from './composer-state';
 interface SaveStateProps {
   saving: boolean;
   dirty: boolean;
+  /** Drafts save themselves: unsaved words are only a moment from saved. */
+  autosave?: boolean;
+  /** The last quiet save did not go through. */
+  failed?: boolean;
   /** When the note was last saved, or null for a note that was never saved. */
   savedAt: string | null;
   className?: string;
@@ -17,7 +21,14 @@ interface SaveStateProps {
  * "Saved 2 min ago" or "Unsaved changes" with a gentle pulse. The visible time
  * ticks quietly; screen readers only hear when the state itself changes.
  */
-export function SaveState({ saving, dirty, savedAt, className }: SaveStateProps) {
+export function SaveState({
+  saving,
+  dirty,
+  autosave = false,
+  failed = false,
+  savedAt,
+  className,
+}: SaveStateProps) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -27,7 +38,13 @@ export function SaveState({ saving, dirty, savedAt, className }: SaveStateProps)
     return () => window.clearInterval(timer);
   }, [savedAt, dirty]);
 
-  const spoken = saving ? 'Saving' : dirty ? 'Unsaved changes' : savedAt ? 'Saved' : 'Not saved yet';
+  const dirtyLabel = failed
+    ? 'Not saved. Trying again as you write.'
+    : autosave
+      ? 'Saving as you write'
+      : 'Unsaved changes';
+  const idleLabel = autosave ? 'Saves as you write' : 'Not saved yet';
+  const spoken = saving ? 'Saving' : dirty ? dirtyLabel : savedAt ? 'Saved' : idleLabel;
 
   return (
     <p className={cn('inline-flex min-w-0 items-center gap-2 text-xs', className)}>
@@ -51,7 +68,7 @@ export function SaveState({ saving, dirty, savedAt, className }: SaveStateProps)
             <span className="relative size-2 rounded-full bg-signal" />
           </span>
           <span className="font-medium text-foreground/85" aria-hidden="true">
-            Unsaved changes
+            {dirtyLabel}
           </span>
         </>
       ) : savedAt ? (
@@ -63,9 +80,12 @@ export function SaveState({ saving, dirty, savedAt, className }: SaveStateProps)
         </>
       ) : (
         <>
-          <span className="size-2 shrink-0 rounded-full border border-muted-foreground/50" aria-hidden="true" />
+          <span
+            className="size-2 shrink-0 rounded-full border border-muted-foreground/50"
+            aria-hidden="true"
+          />
           <span className="text-muted-foreground" aria-hidden="true">
-            Not saved yet
+            {idleLabel}
           </span>
         </>
       )}
