@@ -29,7 +29,18 @@ export const SSE_EVENTS = {
   notesAnnounced: 'notes.announced',
   /** Public channel: first frame after connecting. */
   ready: 'ready',
+  /** Author channel: the account was banned or unbanned. Payload: `AccountStatusEvent`. */
+  accountStatus: 'account.status',
 } as const;
+
+/** Most images one note may carry. */
+export const MAX_NOTE_IMAGES = 3;
+/** A moderator's review claim locks the note for the writer this long, unless released sooner. */
+export const REVIEW_CLAIM_TTL_MS = 15 * 60 * 1000;
+/** Longest ban message a moderator may leave. */
+export const BAN_MESSAGE_MAX = 500;
+/** Days of history in the dashboard activity charts. */
+export const DASHBOARD_ACTIVITY_DAYS = 14;
 export type SseEventName = (typeof SSE_EVENTS)[keyof typeof SSE_EVENTS];
 
 export const redisKeys = {

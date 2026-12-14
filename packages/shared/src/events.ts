@@ -1,6 +1,7 @@
 import type {
   AttachmentStatus,
   NoteCategory,
+  NoteLockReason,
   NoteStatus,
   PublishJobStatus,
   ReviewDecision,
@@ -271,6 +272,20 @@ export interface PublicUserDto {
   profession: string | null;
   details: string | null;
   createdAt: string;
+  /** Set while the account is banned: it can read, but not write, comment, like or share. */
+  bannedAt: string | null;
+  /** The moderator's optional message to the banned person. Empty string when none was left. */
+  banReason: string | null;
+  /** Who banned the account. `id` is null once that moderator's account is deleted. */
+  bannedBy: { id: string | null; name: string } | null;
+}
+
+/** SSE `account.status` on the person's own channel, sent on ban and unban. */
+export interface AccountStatusEvent {
+  userId: string;
+  bannedAt: string | null;
+  banReason: string | null;
+  at: string;
 }
 
 export interface NoteSummaryDto {
@@ -293,6 +308,15 @@ export interface NoteSummaryDto {
   /** Code of the last publish failure; cleared when a send succeeds. */
   lastErrorCode: ErrorCode | null;
   attachmentCount: number;
+  /**
+   * Whether the writer may change the title, text and kind right now (server decides).
+   * Editable: DRAFT, FAILED, and PENDING_REVIEW until a moderator opens it.
+   */
+  editable: boolean;
+  /** Why the note is locked for its writer; null when `editable` is true. */
+  lockReason: NoteLockReason | null;
+  /** When a moderator opened the note for review (claim), if the claim is still active. */
+  reviewStartedAt: string | null;
 }
 
 export interface NoteDto extends NoteSummaryDto {
@@ -377,4 +401,71 @@ export interface ApiFailure {
     details?: unknown;
     requestId?: string;
   };
+}
+
+/** One day in a dashboard activity series. `date` is YYYY-MM-DD in the viewer's timezone. */
+export interface DailyCountDto {
+  date: string;
+  count: number;
+}
+
+/** `POST /moderation/notes/:id/claim`. */
+export interface ReviewClaimDto {
+  noteId: string;
+  reviewStartedAt: string;
+  /** When the claim lapses on its own if the moderator never decides. */
+  expiresAt: string;
+}
+
+/**
+ * `GET /dashboard/overview`. One call fills the whole dashboard. Sections the
+ * caller's role may not see are null.
+ */
+export interface DashboardOverviewDto {
+  role: UserRole;
+  generatedAt: string;
+  /** The signed in person's own writing. Null for viewers. */
+  writing: {
+    notes: MyNoteCountsDto;
+    /** Likes, comments and shares on this person's published notes. */
+    engagement: { likes: number; comments: number; shares: number };
+    trust: { trusted: boolean; approvedCount: number; threshold: number };
+    /** Notes waiting in the waiting room, and whether a send is running now. */
+    queue: { waiting: number; sending: number };
+    /** Notes created per day and notes that went live per day, oldest first. */
+    activity: { created: DailyCountDto[]; published: DailyCountDto[] };
+    /** Most recently updated notes, newest first (at most 5). */
+    recent: NoteSummaryDto[];
+    /** Published notes with the most likes + comments + shares (at most 3). */
+    top: NoteSummaryDto[];
+  } | null;
+  /** Moderators and admins only. */
+  moderation: {
+    pendingReview: number;
+    /** Pending notes a moderator has open right now. */
+    inReview: number;
+    hidden: number;
+    bannedUsers: number;
+    /** Reviews decided today in the caller's timezone. */
+    reviewedToday: number;
+    /** Oldest note still waiting for review, or null. */
+    oldestPendingAt: string | null;
+    /** Reviews decided per day, oldest first. */
+    activity: DailyCountDto[];
+  } | null;
+  /** Admins only. */
+  platform: {
+    users: { total: number; byRole: Record<UserRole, number>; banned: number; trusted: number };
+    notes: { total: number; published: number; byCategory: Record<NoteCategory, number> };
+    engagement: { likes: number; comments: number; shares: number };
+    /** Sign ups per day, oldest first. */
+    signups: DailyCountDto[];
+    /** Health of the moving parts, read at request time. */
+    system: {
+      database: 'up' | 'down';
+      redis: 'up' | 'down';
+      queue: { waiting: number; active: number; delayed: number; failed: number; completed: number };
+      schedulerEnabled: boolean;
+    };
+  } | null;
 }

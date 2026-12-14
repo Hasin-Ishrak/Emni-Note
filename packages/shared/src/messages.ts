@@ -80,6 +80,34 @@ export const errors = {
     hint: 'Open the note, tidy the text, and send it again.',
     severity: 'WARN',
   },
+  USER_BANNED: {
+    status: 403,
+    user: 'Your account can read notes, but writing, commenting and sharing are paused.',
+    admin: 'A banned account tried to write, comment, like or share.',
+    hint: 'Reach out to a moderator if you think this is a mistake.',
+    severity: 'WARN',
+  },
+  BAN_NOT_ALLOWED: {
+    status: 403,
+    user: 'You cannot ban this account.',
+    admin: 'A ban was refused: own account, or a role the actor may not ban.',
+    hint: 'Moderators can ban writers and readers. Admins can also ban moderators.',
+    severity: 'WARN',
+  },
+  NOTE_IN_REVIEW: {
+    status: 409,
+    user: 'A moderator is reading this note right now, so it cannot change.',
+    admin: 'A writer tried to change a note while a moderator had it open.',
+    hint: 'You can still read it or delete it. You will hear back soon.',
+    severity: 'INFO',
+  },
+  NOTE_LOCKED: {
+    status: 409,
+    user: 'This note has been sent and reviewed, so it stays as it is.',
+    admin: 'A writer tried to change a note that is past review or already live.',
+    hint: 'You can read it, delete it, or start a new draft from it.',
+    severity: 'INFO',
+  },
   REVIEW_MESSAGE_REQUIRED: {
     status: 400,
     user: 'Add a short message about your decision. The writer will read it.',
@@ -303,6 +331,21 @@ export const notices = {
   COMMENT_ADDED: { tone: 'success', user: 'Comment posted.', admin: 'A comment was added.' },
   COMMENT_DELETED: { tone: 'success', user: 'Comment removed.', admin: 'A comment was removed.' },
   SHARE_RECORDED: { tone: 'success', user: 'Link ready to share.', admin: 'A share was recorded.' },
+  USER_BANNED: {
+    tone: 'info',
+    user: 'Account banned. It can only read now.',
+    admin: 'An account was banned and can only read.',
+  },
+  USER_UNBANNED: {
+    tone: 'success',
+    user: 'Ban lifted. The account can write again.',
+    admin: 'A ban was lifted.',
+  },
+  NOTE_DUPLICATED: {
+    tone: 'success',
+    user: 'A fresh draft was made from that note.',
+    admin: 'A note was copied into a new draft.',
+  },
 } as const satisfies Record<string, NoticeDefinition>;
 
 export type NoticeCode = keyof typeof notices;

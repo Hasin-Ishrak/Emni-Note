@@ -15,6 +15,9 @@ export const queryKeys = {
   audit: (params: Partial<ListAuditQuery>) => ['audit', params] as const,
   auditActions: ['audit', 'actions'] as const,
   health: ['health', 'ready'] as const,
+  /** `GET /dashboard/overview`. Invalidate on any note, queue, review or ban change. */
+  dashboardOverview: ['dashboard', 'overview'] as const,
+  moderationUsers: (params: Record<string, unknown>) => ['moderation', 'users', params] as const,
 };
 
 /** Query keys the queue stream and its mutations keep fresh. */
