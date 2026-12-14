@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   boolean,
   check,
   index,
@@ -59,10 +60,20 @@ export const users = pgTable(
     details: text('details'),
     /** Access tokens issued before this instant are refused (other sessions after a password change). */
     passwordChangedAt: timestamp('password_changed_at', { withTimezone: true }),
+    /** Set while the account is banned: it can read, but every write is refused. */
+    bannedAt: timestamp('banned_at', { withTimezone: true }),
+    /** The moderator's optional message to the banned person ('' when none was left). */
+    banReason: text('ban_reason'),
+    bannedBy: uuid('banned_by').references((): AnyPgColumn => users.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [uniqueIndex('users_email_unique').on(table.email)],
+  (table) => [
+    uniqueIndex('users_email_unique').on(table.email),
+    index('users_banned_idx')
+      .on(table.bannedAt)
+      .where(sql`${table.bannedAt} is not null`),
+  ],
 );
 
 export const refreshTokens = pgTable(
@@ -106,6 +117,9 @@ export const notes = pgTable(
     lastErrorCode: text('last_error_code'),
     /** Set by the announce cron once the live note was broadcast on the public channel. */
     announcedAt: timestamp('announced_at', { withTimezone: true }),
+    /** A moderator opened the note for review (claim). Locks writer edits for REVIEW_CLAIM_TTL_MS. */
+    reviewStartedAt: timestamp('review_started_at', { withTimezone: true }),
+    reviewStartedBy: uuid('review_started_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

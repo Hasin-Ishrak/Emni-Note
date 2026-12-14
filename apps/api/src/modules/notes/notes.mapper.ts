@@ -1,7 +1,15 @@
 import { sql } from 'drizzle-orm';
-import type { AttachmentDto, ErrorCode, NoteDto, NoteSummaryDto, ReviewDto } from '@emni/shared';
+import {
+  REVIEW_CLAIM_TTL_MS,
+  type AttachmentDto,
+  type ErrorCode,
+  type NoteDto,
+  type NoteSummaryDto,
+  type ReviewDto,
+} from '@emni/shared';
 import { toExcerpt, sanitizeNoteHtml } from '../../common/sanitize';
-import { comments, likes, noteAttachments, notes, shares, type NoteRow } from '../../database/schema';
+import { comments, likes, noteAttachments, notes, shares, users, type NoteRow } from '../../database/schema';
+import { noteLock } from './notes.rules';
 
 /** Correlated count subqueries shared by every note listing. */
 export const noteCountColumns = {
@@ -11,9 +19,23 @@ export const noteCountColumns = {
   attachmentCount: sql<number>`(select count(*)::int from ${noteAttachments} where ${noteAttachments.noteId} = ${notes.id})`,
 } as const;
 
+/**
+ * SQL: the note has a review claim that is still within REVIEW_CLAIM_TTL_MS, on the
+ * database clock (claims are stamped with the database `now()`).
+ */
+export const claimActiveSql = sql<boolean>`(${notes.reviewStartedAt} is not null and ${notes.reviewStartedAt} > now() - (${REVIEW_CLAIM_TTL_MS}::int * interval '1 millisecond'))`;
+
+/** Author columns every note listing selects (joined as `users` on `notes.author_id`). */
+export const noteAuthorColumns = {
+  authorName: users.name,
+  authorBannedAt: users.bannedAt,
+} as const;
+
 export interface NoteViewRow {
   note: NoteRow;
   authorName: string;
+  /** The writer's ban time; a banned writer's notes are locked (`BANNED`). */
+  authorBannedAt: Date | null;
   likeCount: number;
   commentCount: number;
   shareCount: number;
@@ -39,6 +61,7 @@ export function toNoteSummary(row: NoteViewRow): NoteSummaryDto {
     shareCount: Number(row.shareCount),
     lastErrorCode: (row.note.lastErrorCode as ErrorCode | null) ?? null,
     attachmentCount: Number(row.attachmentCount ?? 0),
+    ...noteLock(row.note, { authorBanned: row.authorBannedAt !== null, now: new Date() }),
   };
 }
 

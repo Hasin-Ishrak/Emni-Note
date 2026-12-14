@@ -8,7 +8,8 @@ const apiUrl = (process.env.SMOKE_API_URL ?? 'http://localhost:4000/api/v1').rep
 
 export default defineConfig({
   testDir: './e2e',
-  timeout: 90_000,
+  // Dev servers compile each page on first visit; the composer alone can take a minute cold.
+  timeout: 180_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,
   workers: 1,
@@ -24,13 +25,13 @@ export default defineConfig({
     {
       command: 'pnpm --filter @emni/api dev',
       url: `${apiUrl}/health`,
-      reuseExistingServer: false,
+      reuseExistingServer: !process.env.CI,
       timeout: 180_000,
     },
     {
       command: 'pnpm --filter @emni/web dev',
       url: baseURL,
-      reuseExistingServer: false,
+      reuseExistingServer: !process.env.CI,
       timeout: 180_000,
     },
   ],

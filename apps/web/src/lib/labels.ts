@@ -16,6 +16,7 @@ import {
   REVIEW_DECISION_LABELS,
   TRUST_LABELS,
   USER_ROLE_LABELS,
+  type NoteLockReason,
 } from '@emni/shared';
 
 export {
@@ -110,6 +111,68 @@ export const auditOutcomeLabel = (outcome: string | null | undefined): string =>
 
 export const auditSeverityLabel = (severity: string | null | undefined): string =>
   lookup(AUDIT_SEVERITY_LABELS, severity);
+
+/* -------------------------------------------------------------------------- */
+/* Edit locks                                                                  */
+/* -------------------------------------------------------------------------- */
+
+/** Short reason on the lock chip beside a note the writer cannot change. */
+export const NOTE_LOCK_REASON_LABELS: Record<NoteLockReason, string> = {
+  QUEUED: 'Locked while waiting',
+  PUBLISHING: 'Locked while sending',
+  IN_REVIEW: 'Being reviewed',
+  REVIEWED: 'Locked after review',
+  PUBLISHED: 'Locked once live',
+  HIDDEN: 'Locked while hidden',
+  BANNED: 'Read only for now',
+};
+
+/** One calm sentence on why the note is locked and what the writer can still do. */
+export const NOTE_LOCK_REASON_DESCRIPTIONS: Record<NoteLockReason, string> = {
+  QUEUED: 'It is in the waiting room. Take it out to make changes.',
+  PUBLISHING: 'It is on its way out right now, so it stays as it is.',
+  IN_REVIEW: 'A moderator is reading it now. You will hear back soon.',
+  REVIEWED: 'A moderator has decided, so it stays as it is. You can start a new draft from it.',
+  PUBLISHED: 'Live notes stay as they are. You can start a new draft from it.',
+  HIDDEN: 'A moderator took it out of view, so it stays as it is.',
+  BANNED: 'Your account can read notes for now, but not write them.',
+};
+
+/** Shown while a moderator holds a review claim on the note. */
+export const NOTE_IN_REVIEW_LINE = 'A moderator is reading it now';
+
+/** Shown on a note waiting for review that nobody has opened yet. */
+export const NOTE_POLISH_HINT = 'You can still polish it until a moderator opens it';
+
+/** "IN_REVIEW" → "Being reviewed". Empty for an editable note. */
+export const lockReasonLabel = (reason: string | null | undefined): string =>
+  lookup(NOTE_LOCK_REASON_LABELS, reason);
+
+/** "IN_REVIEW" → "A moderator is reading it now. You will hear back soon." */
+export function lockReasonDescription(reason: string | null | undefined): string {
+  if (!reason) return '';
+  return (
+    (NOTE_LOCK_REASON_DESCRIPTIONS as Record<string, string>)[reason] ??
+    'This note stays as it is for now.'
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Read only accounts (banned)                                                 */
+/* -------------------------------------------------------------------------- */
+
+/** Every line a banned person may read, so one place keeps the voice steady. */
+export const READ_ONLY_COPY = {
+  banner: 'Your account can read notes, but writing, commenting and sharing are paused.',
+  short: 'Your account can only read for now.',
+  write: 'Writing is paused while your account can only read.',
+  comment: 'Commenting is paused while your account can only read.',
+  like: 'Liking is paused while your account can only read.',
+  share: 'Sharing is paused while your account can only read.',
+  moderate: 'Moderation is paused while your account can only read.',
+  hint: 'Reach out to a moderator if you think this is a mistake.',
+  welcomeBack: 'Welcome back. You can write again.',
+} as const;
 
 /** Roles that may write and use the queue. */
 export function canWriteRole(role: string | null | undefined): boolean {

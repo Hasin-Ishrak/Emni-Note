@@ -7,6 +7,7 @@ import { QueryProvider } from '@/lib/query-client';
 import { AuthProvider } from '@/lib/auth-context';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { SendDeskProvider } from '@/components/send-desk/send-desk-provider';
+import { MotionProvider } from '@/components/motion/motion-provider';
 import './globals.css';
 
 const newsreader = Newsreader({
@@ -61,30 +62,32 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <NuqsAdapter>
             <QueryProvider>
               <AuthProvider>
-                <TooltipProvider delayDuration={300}>
-                  <a
-                    href="#main"
-                    className="fixed left-4 top-4 z-[100] -translate-y-24 rounded-lg bg-brand px-4 py-3 text-sm font-medium text-brand-foreground shadow-lift transition-transform focus:translate-y-0 motion-reduce:transition-none"
-                  >
-                    Skip to content
-                  </a>
-                  <SendDeskProvider>{children}</SendDeskProvider>
-                  <Toaster
-                    position="top-center"
-                    closeButton
-                    theme="system"
-                    toastOptions={{
-                      style: {
-                        background: 'hsl(var(--card))',
-                        color: 'hsl(var(--card-foreground))',
-                        border: '1px solid hsl(var(--border))',
-                        fontFamily: 'var(--font-instrument), system-ui, sans-serif',
-                        borderRadius: '0.875rem',
-                        boxShadow: '0 18px 40px -24px hsl(var(--foreground) / 0.35)',
-                      },
-                    }}
-                  />
-                </TooltipProvider>
+                <MotionProvider>
+                  <TooltipProvider delayDuration={250} skipDelayDuration={150}>
+                    <a
+                      href="#main"
+                      className="fixed left-4 top-4 z-[100] -translate-y-24 rounded-lg bg-brand px-4 py-3 text-sm font-medium text-brand-foreground shadow-lift transition-transform duration-200 ease-out focus:translate-y-0 motion-reduce:transition-none"
+                    >
+                      Skip to content
+                    </a>
+                    <SendDeskProvider>{children}</SendDeskProvider>
+                    <Toaster
+                      position="top-center"
+                      closeButton
+                      theme="system"
+                      toastOptions={{
+                        style: {
+                          background: 'hsl(var(--card))',
+                          color: 'hsl(var(--card-foreground))',
+                          border: '1px solid hsl(var(--border))',
+                          fontFamily: 'var(--font-instrument), system-ui, sans-serif',
+                          borderRadius: '0.875rem',
+                          boxShadow: '0 18px 40px -24px hsl(var(--foreground) / 0.35)',
+                        },
+                      }}
+                    />
+                  </TooltipProvider>
+                </MotionProvider>
               </AuthProvider>
             </QueryProvider>
           </NuqsAdapter>

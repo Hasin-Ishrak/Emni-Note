@@ -42,6 +42,21 @@
     --signal-foreground: 330 45% 96%;
     --signal-soft: 330 45% 92%;
 
+    --success: 152 52% 30%;
+    --success-soft: 150 38% 90%;
+
+    /*
+     * Chart hues, one per note state. Validated as an ordered set (Draft,
+     * Waiting, In review, Live, Needs changes, Did not send) for color vision
+     * deficiency and contrast against the card surface, light and dark.
+     */
+    --chart-draft: 30 73% 45%;
+    --chart-waiting: 216 63% 50%;
+    --chart-review: 332 51% 52%;
+    --chart-live: 253 53% 51%;
+    --chart-changes: 170 100% 30%;
+    --chart-failed: 0 61% 52%;
+
     --radius: 0.5rem;
   }
 
@@ -83,6 +98,16 @@
     --signal: 330 50% 72%;
     --signal-foreground: 330 40% 10%;
     --signal-soft: 330 25% 17%;
+
+    --success: 150 45% 58%;
+    --success-soft: 150 22% 15%;
+
+    --chart-draft: 31 63% 50%;
+    --chart-waiting: 214 82% 65%;
+    --chart-review: 333 67% 65%;
+    --chart-live: 250 76% 73%;
+    --chart-changes: 172 48% 47%;
+    --chart-failed: 0 77% 65%;
   }
 
   * {
@@ -117,6 +142,7 @@
 
   :where(button, [role='button'], a) {
     -webkit-tap-highlight-color: hsl(var(--brand) / 0.14);
+    touch-action: manipulation;
   }
 
   h1,
@@ -239,6 +265,69 @@
       0 22px 44px -26px hsl(var(--foreground) / 0.38);
   }
 
+  .surface-hover:active {
+    transform: translateY(0) scale(0.995);
+  }
+
+  /* A quieter panel for grouped content: hairline, no lift. */
+  .panel {
+    border: 1px solid hsl(var(--border) / 0.75);
+    background: hsl(var(--card));
+    border-radius: 1.25rem;
+    box-shadow: 0 1px 2px hsl(var(--foreground) / 0.035);
+  }
+
+  /* Gradient hairline: fades in from the edges, with a touch of brand. */
+  .rule-fade {
+    height: 1px;
+    border: 0;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      hsl(var(--border)) 18%,
+      hsl(var(--brand) / 0.45) 50%,
+      hsl(var(--border)) 82%,
+      transparent
+    );
+  }
+
+  /* Skeleton shimmer: a soft light sweeping across the placeholder. */
+  .skeleton {
+    background-color: hsl(var(--muted-foreground) / 0.11);
+    background-image: linear-gradient(
+      100deg,
+      transparent 30%,
+      hsl(var(--card) / 0.75) 50%,
+      transparent 70%
+    );
+    background-size: 200% 100%;
+    background-repeat: no-repeat;
+    animation: skeleton-sweep 1.6s ease-in-out infinite;
+  }
+
+  .dark .skeleton {
+    background-color: hsl(var(--muted-foreground) / 0.13);
+    background-image: linear-gradient(
+      100deg,
+      transparent 30%,
+      hsl(var(--foreground) / 0.06) 50%,
+      transparent 70%
+    );
+  }
+
+  /* Glassy top bar. Solid fallback where backdrop blur is missing. */
+  .topbar-glass {
+    background: hsl(var(--background) / 0.94);
+  }
+
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .topbar-glass {
+      background: hsl(var(--background) / 0.72);
+      -webkit-backdrop-filter: saturate(1.4) blur(14px);
+      backdrop-filter: saturate(1.4) blur(14px);
+    }
+  }
+
   /* A faint violet light behind heroes. */
   .hero-glow {
     background:
@@ -253,8 +342,14 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .surface-hover:hover {
+    .surface-hover:hover,
+    .surface-hover:active {
       transform: none;
+    }
+
+    .skeleton {
+      animation: none;
+      background-image: none;
     }
   }
 
@@ -290,6 +385,11 @@
   .shimmer-track {
     position: relative;
     overflow: hidden;
+  }
+
+  /* Bell swing: hinge at the top centre of the icon. */
+  .origin-bell {
+    transform-origin: 50% 8%;
   }
 
   .shimmer-track::after {
@@ -527,4 +627,14 @@
 .ProseMirror-selectednode {
   outline: 2px solid hsl(var(--brand));
   outline-offset: 2px;
+}
+
+/* Declared here as well as in the Tailwind theme, so plain CSS classes can use them. */
+@keyframes skeleton-sweep {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
 }

@@ -8,6 +8,8 @@ import {
   type ChangePasswordInput,
   type CommentDto,
   type CreateNoteInput,
+  type DashboardOverviewDto,
+  type ReviewClaimDto,
   type HiddenNoteDto,
   type ListCommentsQuery,
   type ListNotesQuery,
@@ -850,4 +852,76 @@ export async function announceNow(): Promise<NotesAnnounced | null> {
     method: 'POST',
   });
   return res.data?.announced ?? null;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Dashboard overview, bans, review claims, duplicates                         */
+/* -------------------------------------------------------------------------- */
+
+/** `GET /dashboard/overview`. One call fills the dashboard; sections the role may not see are null. */
+export async function getDashboardOverview(signal?: AbortSignal): Promise<DashboardOverviewDto> {
+  const res = await request<DashboardOverviewDto>('/dashboard/overview', { signal });
+  return res.data;
+}
+
+/**
+ * `GET /moderation/users` (moderator, admin). Params: page, perPage, sort
+ * (createdAt, name, email, role, bannedAt), q, role, banned.
+ */
+export function getModerationUsersPage(
+  params: TableParams,
+  signal?: AbortSignal,
+): Promise<PagedList<PublicUserDto>> {
+  return requestPage<PublicUserDto>('/moderation/users', params, signal);
+}
+
+/** `POST /moderation/users/:id/ban`. The message is optional; the banned person reads it. */
+export async function banUser(
+  userId: string,
+  message?: string,
+): Promise<{ user: PublicUserDto; notice?: ApiNotice }> {
+  const res = await request<PublicUserDto>(`/moderation/users/${userId}/ban`, {
+    method: 'POST',
+    body: message?.trim() ? { message: message.trim() } : {},
+  });
+  return { user: res.data, ...(res.notice ? { notice: res.notice } : {}) };
+}
+
+/** `POST /moderation/users/:id/unban`. */
+export async function unbanUser(
+  userId: string,
+): Promise<{ user: PublicUserDto; notice?: ApiNotice }> {
+  const res = await request<PublicUserDto>(`/moderation/users/${userId}/unban`, {
+    method: 'POST',
+    body: {},
+  });
+  return { user: res.data, ...(res.notice ? { notice: res.notice } : {}) };
+}
+
+/** `POST /moderation/notes/:id/claim`. Locks the note for its writer while a moderator reads it. */
+export async function claimReview(noteId: string): Promise<ReviewClaimDto> {
+  const res = await request<ReviewClaimDto>(`/moderation/notes/${noteId}/claim`, {
+    method: 'POST',
+    body: {},
+  });
+  return res.data;
+}
+
+/** `DELETE /moderation/notes/:id/claim`. Releases the claim when the moderator closes without deciding. */
+export async function releaseReview(noteId: string): Promise<void> {
+  await request<unknown>(`/moderation/notes/${noteId}/claim`, { method: 'DELETE' });
+}
+
+/** `POST /notes/:id/post`. Sends one note now: through the publish worker, then live or to review. */
+export async function postNote(noteId: string): Promise<ApiNotice | undefined> {
+  const res = await request<unknown>(`/notes/${noteId}/post`, { method: 'POST', body: {} });
+  return res.notice;
+}
+
+/** `POST /notes/:id/duplicate`. Copies a locked note's title, text and kind into a new draft. */
+export async function duplicateNote(
+  noteId: string,
+): Promise<{ note: NoteDto; notice?: ApiNotice }> {
+  const res = await request<NoteDto>(`/notes/${noteId}/duplicate`, { method: 'POST', body: {} });
+  return { note: res.data, ...(res.notice ? { notice: res.notice } : {}) };
 }

@@ -16,7 +16,7 @@ import { AppError } from '../../common/errors';
 import { AuditService } from '../audit/audit.service';
 import { TokenService } from '../../common/security/token.service';
 import type { AuthenticatedUser } from '../../common/auth.types';
-import { toPublicUser } from './auth.mapper';
+import { banner, resolvePublicUser, toPublicUser } from './auth.mapper';
 import { refreshTokenPredatesPasswordChange, sessionLockKey } from './session.rules';
 import { DEFAULT_TIMEZONE, deriveTimezone } from '../../common/timezone/derive-timezone';
 
@@ -97,7 +97,7 @@ export class AuthService {
       metadata: { email: row.email, role: row.role },
     });
 
-    return { user: toPublicUser(row), tokens };
+    return { user: toPublicUser(row, null), tokens };
   }
 
   async login(input: LoginInput, meta: RequestMeta): Promise<AuthSession> {
@@ -140,7 +140,7 @@ export class AuthService {
       metadata: { email: row.email },
     });
 
-    return { user: toPublicUser(row), tokens };
+    return { user: await resolvePublicUser(this.database.db, row), tokens };
   }
 
   async refresh(presented: string | undefined, meta: RequestMeta): Promise<AuthSession> {
@@ -193,7 +193,7 @@ export class AuthService {
       });
 
       return {
-        user: toPublicUser(found.user),
+        user: await resolvePublicUser(tx, found.user),
         tokens: { accessToken, refreshToken },
       };
     });
@@ -232,9 +232,14 @@ export class AuthService {
   }
 
   async me(userId: string): Promise<PublicUserDto> {
-    const [row] = await this.database.db.select().from(users).where(eq(users.id, userId)).limit(1);
+    const [row] = await this.database.db
+      .select({ user: users, bannerName: banner.name })
+      .from(users)
+      .leftJoin(banner, eq(banner.id, users.bannedBy))
+      .where(eq(users.id, userId))
+      .limit(1);
     if (!row) throw new AppError('NOT_FOUND');
-    return toPublicUser(row);
+    return toPublicUser(row.user, row.bannerName);
   }
 
   async updateProfile(user: AuthenticatedUser, input: UpdateProfileInput): Promise<PublicUserDto> {
@@ -305,7 +310,7 @@ export class AuthService {
       },
     });
 
-    return toPublicUser(row);
+    return resolvePublicUser(this.database.db, row);
   }
 
   /**

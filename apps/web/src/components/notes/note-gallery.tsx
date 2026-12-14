@@ -1,32 +1,37 @@
 'use client';
 
 import { useState } from 'react';
-import type { AttachmentDto } from '@emni/shared';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
+import { galleryImages, type GalleryImage } from './note-gallery-images';
 
-function nameOf(image: AttachmentDto, index: number): string {
+export type { GalleryImage } from './note-gallery-images';
+
+function nameOf(image: GalleryImage, index: number): string {
   return image.originalName?.trim() || `Image ${index + 1}`;
 }
 
 /**
- * The images of a public note, shown beneath the text as a small gallery. One
- * image runs full width; with three, the first takes the larger frame. Each
- * opens larger in a quiet dialog.
+ * The images of a note, shown beneath the text as a small gallery. One image
+ * runs full width; with three, the first takes the larger frame. Each opens
+ * larger in a quiet dialog.
  */
 export function NoteGallery({
   images,
   title,
   className,
 }: {
-  images: AttachmentDto[] | null | undefined;
+  images: readonly GalleryImage[] | null | undefined;
   title: string;
   className?: string;
 }) {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
-  const shown = (images ?? [])
-    .filter((image) => image.status !== 'FAILED' && image.url)
-    .sort((a, b) => a.position - b.position);
+  const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
+  const shown = galleryImages(images).filter((image) => !broken.has(image.id));
+
+  function markBroken(id: string) {
+    setBroken((previous) => new Set(previous).add(id));
+  }
 
   if (shown.length === 0) return null;
 
@@ -37,9 +42,10 @@ export function NoteGallery({
       : shown.length === 2
         ? 'grid-cols-2'
         : 'grid-cols-2 sm:grid-cols-3 sm:grid-rows-2';
+  const label = title.trim() || 'this note';
 
   return (
-    <figure className={cn('mt-12 max-w-prose', className)} aria-label={`Images from ${title}`}>
+    <figure className={cn('mt-12 max-w-prose', className)} aria-label={`Images from ${label}`}>
       <ul className={cn('grid gap-2 sm:gap-3', layout)}>
         {shown.map((image, index) => {
           const name = nameOf(image, index);
@@ -65,6 +71,7 @@ export function NoteGallery({
                   decoding="async"
                   width={image.width ?? undefined}
                   height={image.height ?? undefined}
+                  onError={() => markBroken(image.id)}
                   className={cn(
                     'size-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100',
                     shown.length === 1 ? 'max-h-[32rem]' : 'aspect-[4/3]',
@@ -81,15 +88,22 @@ export function NoteGallery({
         Tap one to see it larger.
       </figcaption>
 
-      <Dialog open={active !== null && active !== undefined} onOpenChange={(open) => !open && setOpenIndex(null)}>
-        <DialogContent className="max-w-4xl p-3 sm:p-4">
+      <Dialog
+        open={active !== null && active !== undefined}
+        onOpenChange={(open) => !open && setOpenIndex(null)}
+      >
+        <DialogContent className="max-w-4xl p-3 motion-reduce:animate-none sm:p-4">
           {active && openIndex !== null && (
             <>
               <DialogTitle className="sr-only">{nameOf(active, openIndex)}</DialogTitle>
-              <DialogDescription className="sr-only">An image from {title}.</DialogDescription>
+              <DialogDescription className="sr-only">An image from {label}.</DialogDescription>
               <img
                 src={active.url}
                 alt={nameOf(active, openIndex)}
+                onError={() => {
+                  markBroken(active.id);
+                  setOpenIndex(null);
+                }}
                 className="max-h-[80dvh] w-full rounded-xl object-contain"
               />
             </>

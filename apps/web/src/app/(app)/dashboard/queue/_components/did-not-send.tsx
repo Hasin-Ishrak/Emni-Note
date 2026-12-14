@@ -6,6 +6,8 @@ import { AlertCircle, Loader2, PenLine, RotateCcw } from 'lucide-react';
 import type { QueueBatchDto } from '@emni/shared';
 import { getNotes } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
+import { READ_ONLY_COPY } from '@/lib/labels';
+import { WhyDisabled } from '@/components/account/why-disabled';
 import { describeMediaErrorParts } from '@/components/media/media-errors';
 import { Button } from '@/components/ui/button';
 
@@ -22,11 +24,15 @@ export function DidNotSend({
   batch,
   onRetry,
   retryingId,
+  readOnly = false,
 }: {
   batch: QueueBatchDto | null;
   onRetry: (noteId: string) => void;
   retryingId: string | null;
+  /** The account can only read: Edit and Retry show disabled with the reason. */
+  readOnly?: boolean;
 }) {
+  const writeReason = readOnly ? READ_ONLY_COPY.write : null;
   const failed = useQuery({
     queryKey: ['notes', 'mine', { status: 'FAILED', limit: 20 }],
     queryFn: ({ signal }) => getNotes({ status: 'FAILED', limit: 20 }, signal),
@@ -78,26 +84,37 @@ export function DidNotSend({
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <Button asChild variant="ghost" size="sm">
-                  <Link href={`/dashboard/notes/${note.id}/edit`}>
-                    <PenLine className="size-4" aria-hidden="true" />
-                    Edit
-                  </Link>
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onRetry(note.id)}
-                  disabled={retrying}
-                  aria-label={`Retry ${note.title}`}
-                >
-                  {retrying ? (
-                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <RotateCcw className="size-4" aria-hidden="true" />
-                  )}
-                  Retry
-                </Button>
+                {readOnly ? (
+                  <WhyDisabled reason={writeReason}>
+                    <Button variant="ghost" size="sm" disabled>
+                      <PenLine className="size-4" aria-hidden="true" />
+                      Edit
+                    </Button>
+                  </WhyDisabled>
+                ) : (
+                  <Button asChild variant="ghost" size="sm">
+                    <Link href={`/dashboard/notes/${note.id}/edit`}>
+                      <PenLine className="size-4" aria-hidden="true" />
+                      Edit
+                    </Link>
+                  </Button>
+                )}
+                <WhyDisabled reason={writeReason}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onRetry(note.id)}
+                    disabled={retrying || readOnly}
+                    aria-label={`Retry ${note.title}`}
+                  >
+                    {retrying ? (
+                      <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <RotateCcw className="size-4" aria-hidden="true" />
+                    )}
+                    Retry
+                  </Button>
+                </WhyDisabled>
               </div>
             </li>
           );

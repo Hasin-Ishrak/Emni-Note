@@ -20,6 +20,7 @@ import {
 } from '@/components/data-table';
 import { PageHeader } from '@/components/page-header';
 import { QueryError } from '@/components/query-error';
+import { RowReveal, TableTotal } from '@/components/moderation/table-motion';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -171,28 +172,31 @@ function AuditTable() {
   const oldest = rows.at(-1)?.createdAt;
 
   return (
-    <DataTable
-      table={table}
-      isFetching={list.isFetching}
-      noun={['entry', 'entries']}
-      empty={
-        <div className="mx-auto max-w-sm space-y-1">
-          <ScrollText className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
-          <p className="font-serif text-lg font-medium">A quiet stretch.</p>
-          <p className="text-sm text-muted-foreground">
-            Nothing matches these filters. Try a wider time window.
-          </p>
-        </div>
-      }
-    >
-      <DataTableToolbar table={table} searchPlaceholder="Search the log…">
-        {oldest && (
-          <span className="hidden text-2xs text-muted-foreground md:inline">
-            This page reaches back to {formatDate(oldest)}
-          </span>
-        )}
-      </DataTableToolbar>
-    </DataTable>
+    <RowReveal rowsKey={rows.map((row) => row.id).join()}>
+      <DataTable
+        table={table}
+        isFetching={list.isFetching}
+        noun={['entry', 'entries']}
+        empty={
+          <div className="mx-auto max-w-sm space-y-1">
+            <ScrollText className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
+            <p className="font-serif text-lg font-medium">A quiet stretch.</p>
+            <p className="text-sm text-muted-foreground">
+              Nothing matches these filters. Try a wider time window.
+            </p>
+          </div>
+        }
+      >
+        <DataTableToolbar table={table} searchPlaceholder="Search the log…">
+          {oldest && (
+            <span className="hidden text-2xs text-muted-foreground md:inline">
+              This page reaches back to {formatDate(oldest)}
+            </span>
+          )}
+          <TableTotal total={list.data?.pageInfo.total} noun={['entry', 'entries']} />
+        </DataTableToolbar>
+      </DataTable>
+    </RowReveal>
   );
 }
 

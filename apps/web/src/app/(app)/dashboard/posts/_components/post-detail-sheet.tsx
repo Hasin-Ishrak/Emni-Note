@@ -2,13 +2,29 @@
 
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight, EyeOff, ImageIcon, Pencil, Send } from 'lucide-react';
+import { motion } from 'framer-motion';
+import {
+  ArrowUpRight,
+  BookOpenText,
+  CopyPlus,
+  EyeOff,
+  ImageIcon,
+  ListPlus,
+  Pencil,
+  Send,
+  Trash2,
+} from 'lucide-react';
 import type { NoteSummaryDto, PublishAttemptDto, PublishRunDto } from '@emni/shared';
-import { getNoteJobs } from '@/lib/api';
+import { getNote, getNoteJobs } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 import { formatCount, formatDateTime, pluralize, relativeTime } from '@/lib/format';
-import { publishJobStatusLabel } from '@/lib/labels';
+import { READ_ONLY_COPY, publishJobStatusLabel } from '@/lib/labels';
+import { durations, easings } from '@/lib/motion';
+import { queryKeys } from '@/lib/query-keys';
 import { cn } from '@/lib/utils';
+import { WhyDisabled } from '@/components/account/why-disabled';
 import { describeMediaErrorParts } from '@/components/media/media-errors';
+import { CountUp } from '@/components/motion/count-up';
 import { CategoryBadge, StatusBadge } from '@/components/status-badge';
 import { QueryError } from '@/components/query-error';
 import { Button } from '@/components/ui/button';
@@ -20,6 +36,9 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
+import { noteActions } from '../_lib/note-actions';
+import { NoteStatePanel } from './note-lock';
+import type { NoteLifecycleHandlers } from './use-note-lifecycle';
 
 export const postJobsKey = (noteId: string) => ['notes', 'jobs', noteId] as const;
 
@@ -108,7 +127,11 @@ function RunItem({ run, last }: { run: PublishRunDto; last: boolean }) {
       <div className="pb-6">
         <p className="flex flex-wrap items-baseline justify-between gap-x-3">
           <span className="font-medium">{publishJobStatusLabel(run.status)}</span>
-          <time dateTime={when} title={formatDateTime(when)} className="text-2xs text-muted-foreground">
+          <time
+            dateTime={when}
+            title={formatDateTime(when)}
+            className="text-2xs text-muted-foreground"
+          >
             {relativeTime(when)}
           </time>
         </p>
@@ -121,11 +144,7 @@ function RunItem({ run, last }: { run: PublishRunDto; last: boolean }) {
           {took ? `, ${took}` : ''}.
         </p>
         {run.status === 'FAILED' && (
-          <FailureLine
-            code={run.errorCode}
-            attachmentName={run.attachmentName}
-            className="mt-2"
-          />
+          <FailureLine code={run.errorCode} attachmentName={run.attachmentName} className="mt-2" />
         )}
         {attempts.length > 0 && (
           <ol className="mt-3 space-y-1.5" aria-label="Attempts, newest first">
@@ -183,19 +202,70 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 }
 
 interface PostDetailSheetProps {
-  /** The row to show. Kept while the panel closes so the content does not vanish mid slide. */
-  note: NoteSummaryDto | null;
+  /** The note to show. Kept while the panel closes so the content does not vanish mid slide. */
+  noteId: string | null;
+  /** The row the writer clicked, shown at once while the fresh copy loads. */
+  initial?: NoteSummaryDto | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  handlers: NoteLifecycleHandlers;
+  /** Note ids with a queue or copy request in flight. */
+  busy?: { queueId: string | null; duplicateId: string | null };
 }
 
-/** Side panel for one row of My posts: a short summary and its sending history. */
-export function PostDetailSheet({ note, open, onOpenChange }: PostDetailSheetProps) {
-  const canOpen = note?.status === 'PUBLISHED' && !note.hiddenAt;
+function SheetSkeleton() {
   return (
-    <Sheet open={open && Boolean(note)} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-[min(32rem,94vw)] gap-6">
-        {note && (
+    <div className="space-y-4" aria-busy="true">
+      <Skeleton className="h-5 w-32" />
+      <Skeleton className="h-8 w-3/4" />
+      <Skeleton className="h-16 w-full" />
+      <Skeleton className="h-32 w-full rounded-xl" />
+    </div>
+  );
+}
+
+/**
+ * Side panel for one of the writer's notes: where it stands, whether it can
+ * still change (and why not), its sending history, and what to do next.
+ * It reads the note fresh, so a moderator opening it shows up here live.
+ */
+export function PostDetailSheet({
+  noteId,
+  initial,
+  open,
+  onOpenChange,
+  handlers,
+  busy,
+}: PostDetailSheetProps) {
+  const { isBanned } = useAuth();
+  const detail = useQuery({
+    queryKey: queryKeys.note(noteId ?? 'none'),
+    queryFn: ({ signal }) => getNote(noteId ?? '', signal),
+    enabled: open && Boolean(noteId),
+  });
+  const note: NoteSummaryDto | null =
+    detail.data ?? (initial && initial.id === noteId ? initial : null);
+  const actions = note ? noteActions(note, { banned: isBanned }) : null;
+  const writeReason = actions?.readOnly ? READ_ONLY_COPY.short : null;
+  const deleteReason =
+    writeReason ?? (actions && !actions.delete ? 'Wait until it finishes sending.' : null);
+
+  return (
+    <Sheet open={open && Boolean(noteId)} onOpenChange={onOpenChange}>
+      <SheetContent side="right" className="w-[min(32rem,94vw)] gap-6 overscroll-contain">
+        {!note || !actions ? (
+          detail.isError ? (
+            <QueryError error={detail.error} onRetry={() => void detail.refetch()} />
+          ) : (
+            <>
+              <SheetHeader className="sr-only">
+                <SheetTitle>Opening the note</SheetTitle>
+                <SheetDescription>One moment.</SheetDescription>
+              </SheetHeader>
+              <SheetSkeleton />
+            </>
+          )
+        ) : (
           <>
             <SheetHeader>
               <div className="flex flex-wrap items-center gap-2">
@@ -208,11 +278,21 @@ export function PostDetailSheet({ note, open, onOpenChange }: PostDetailSheetPro
               </SheetDescription>
             </SheetHeader>
 
+            <NoteStatePanel
+              key={`${actions.inReview}-${actions.polish}-${actions.lock}`}
+              actions={actions}
+            />
+
             {note.hiddenAt && (
               <div className="flex gap-3 rounded-xl border border-border bg-muted/50 p-3 text-sm">
-                <EyeOff className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <EyeOff
+                  className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
                 <div className="min-w-0">
-                  <p className="font-medium">Hidden from readers since {formatDateTime(note.hiddenAt)}.</p>
+                  <p className="font-medium">
+                    Hidden from readers since {formatDateTime(note.hiddenAt)}.
+                  </p>
                   <p className="mt-0.5 text-muted-foreground [overflow-wrap:anywhere]">
                     {note.hiddenReason
                       ? `Moderator's note: ${note.hiddenReason}`
@@ -237,13 +317,17 @@ export function PostDetailSheet({ note, open, onOpenChange }: PostDetailSheetPro
               <Fact label="Images">
                 <span className="inline-flex items-center gap-1.5">
                   <ImageIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                  {note.attachmentCount > 0 ? formatCount(note.attachmentCount) : 'None'}
+                  {note.attachmentCount > 0 ? <CountUp value={note.attachmentCount} /> : 'None'}
                 </span>
               </Fact>
               <Fact label="Readers">
-                {pluralize(note.likeCount, 'like')}, {pluralize(note.commentCount, 'comment')}
+                <CountUp value={note.likeCount} /> {note.likeCount === 1 ? 'like' : 'likes'},{' '}
+                <CountUp value={note.commentCount} />{' '}
+                {note.commentCount === 1 ? 'comment' : 'comments'}
               </Fact>
-              <Fact label="Shared">{pluralize(note.shareCount, 'time')}</Fact>
+              <Fact label="Shared">
+                <CountUp value={note.shareCount} /> {note.shareCount === 1 ? 'time' : 'times'}
+              </Fact>
             </dl>
 
             <section aria-labelledby="sending-history-title" className="min-w-0">
@@ -253,14 +337,21 @@ export function PostDetailSheet({ note, open, onOpenChange }: PostDetailSheetPro
               <SendingHistory noteId={note.id} />
             </section>
 
-            <div className="mt-auto flex flex-wrap gap-2 border-t border-border/70 pt-4">
-              <Button asChild>
-                <Link href={`/dashboard/notes/${note.id}/edit`}>
-                  <Pencil aria-hidden="true" />
-                  Edit
-                </Link>
-              </Button>
-              {canOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: durations.slow, ease: easings.out, delay: 0.06 }}
+              className="mt-auto flex flex-wrap items-center gap-2 border-t border-border/70 pt-4"
+            >
+              {actions.edit && (
+                <Button asChild>
+                  <Link href={`/dashboard/notes/${note.id}/edit`}>
+                    <Pencil aria-hidden="true" />
+                    Edit
+                  </Link>
+                </Button>
+              )}
+              {actions.openLive && (
                 <Button asChild variant="outline">
                   <Link href={`/notes/${note.id}`}>
                     Open
@@ -268,7 +359,50 @@ export function PostDetailSheet({ note, open, onOpenChange }: PostDetailSheetPro
                   </Link>
                 </Button>
               )}
-            </div>
+              <Button variant="outline" onClick={() => handlers.preview(note)}>
+                <BookOpenText aria-hidden="true" />
+                Preview
+              </Button>
+              {actions.queue && (
+                <WhyDisabled reason={writeReason}>
+                  <Button
+                    variant="outline"
+                    disabled={Boolean(writeReason)}
+                    loading={busy?.queueId === note.id}
+                    onClick={() => handlers.queue(note)}
+                  >
+                    {busy?.queueId !== note.id && <ListPlus aria-hidden="true" />}
+                    Add to waiting room
+                  </Button>
+                </WhyDisabled>
+              )}
+              {actions.duplicate && (
+                <WhyDisabled reason={writeReason}>
+                  <Button
+                    variant={actions.edit ? 'outline' : 'default'}
+                    disabled={Boolean(writeReason)}
+                    loading={busy?.duplicateId === note.id}
+                    onClick={() => handlers.duplicate(note)}
+                  >
+                    {busy?.duplicateId !== note.id && <CopyPlus aria-hidden="true" />}
+                    Start a new draft from this
+                  </Button>
+                </WhyDisabled>
+              )}
+              <span className="ml-auto">
+                <WhyDisabled reason={deleteReason} side="left">
+                  <Button
+                    variant="ghost"
+                    disabled={Boolean(deleteReason)}
+                    onClick={() => handlers.remove(note)}
+                    className="text-destructive interactive:hover:bg-destructive/10 interactive:hover:text-destructive"
+                  >
+                    <Trash2 aria-hidden="true" />
+                    Delete
+                  </Button>
+                </WhyDisabled>
+              </span>
+            </motion.div>
           </>
         )}
       </SheetContent>

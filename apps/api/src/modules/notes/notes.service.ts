@@ -25,6 +25,7 @@ import {
   type NoteSummaryDto,
   type ReviewDto,
   type UpdateNoteInput,
+  errors,
 } from '@emni/shared';
 import { DatabaseService } from '../../database/database.module';
 import { likes, notes, publishJobs, reviews, users, type NoteRow } from '../../database/schema';
@@ -36,7 +37,15 @@ import { AuditService } from '../audit/audit.service';
 import { toReviewDto } from '../reviews/reviews.mapper';
 import { loadAttachments } from '../attachments/attachments.service';
 import { toAttachmentDto } from '../attachments/attachments.mapper';
-import { noteCountColumns, toNoteDto, toNoteSummary, type NoteViewRow } from './notes.mapper';
+import {
+  claimActiveSql,
+  noteAuthorColumns,
+  noteCountColumns,
+  toNoteDto,
+  toNoteSummary,
+  type NoteViewRow,
+} from './notes.mapper';
+import { editRefusalCode, noteLock } from './notes.rules';
 
 export interface PublicNoteDto extends NoteDto {
   liked: boolean;
@@ -105,6 +114,7 @@ export class NotesService {
       ...toNoteSummary({
         note: row,
         authorName: author.name,
+        authorBannedAt: author.bannedAt,
         likeCount: 0,
         commentCount: 0,
         shareCount: 0,
@@ -137,7 +147,7 @@ export class NotesService {
     }
 
     const rows = await this.database.db
-      .select({ note: notes, authorName: users.name, ...noteCountColumns })
+      .select({ note: notes, ...noteAuthorColumns, ...noteCountColumns })
       .from(notes)
       .innerJoin(users, eq(users.id, notes.authorId))
       .where(and(...conditions))
@@ -194,7 +204,7 @@ export class NotesService {
       .from(notes)
       .where(where);
     const rows = await this.database.db
-      .select({ note: notes, authorName: users.name, ...noteCountColumns })
+      .select({ note: notes, ...noteAuthorColumns, ...noteCountColumns })
       .from(notes)
       .innerJoin(users, eq(users.id, notes.authorId))
       .where(where)
@@ -280,13 +290,6 @@ export class NotesService {
     if (!existing) throw new AppError('NOT_FOUND');
     if (existing.authorId !== user.id) throw new AppError('NOTE_NOT_OWNED');
 
-    if (existing.status !== 'DRAFT' && existing.status !== 'REJECTED') {
-      await this.recordTransitionFailure(user, id, 'note.updated', existing.status, {
-        fields: Object.keys(input),
-      });
-      throw new AppError('INVALID_TRANSITION');
-    }
-
     const values: {
       title?: string;
       content?: string;
@@ -297,16 +300,36 @@ export class NotesService {
     if (input.content !== undefined) values.content = sanitizeNoteHtml(input.content);
     if (input.category !== undefined) values.category = input.category;
 
+    // One conditional UPDATE decides: DRAFT and FAILED, or PENDING_REVIEW with no active
+    // review claim, and never hidden. A claim landing at the same moment cannot race it:
+    // Postgres re-checks this WHERE against the claimed row and the edit matches nothing.
+    // A pending note stays PENDING_REVIEW; only its text changes.
     const [updated] = await this.database.db
       .update(notes)
       .set(values)
-      .where(and(eq(notes.id, id), inArray(notes.status, ['DRAFT', 'REJECTED'])))
+      .where(
+        and(
+          eq(notes.id, id),
+          eq(notes.authorId, user.id),
+          isNull(notes.hiddenAt),
+          or(
+            inArray(notes.status, ['DRAFT', 'FAILED']),
+            and(eq(notes.status, 'PENDING_REVIEW'), sql`not ${claimActiveSql}`),
+          ),
+        ),
+      )
       .returning();
     if (!updated) {
-      await this.recordTransitionFailure(user, id, 'note.updated', existing.status, {
+      // Re-read: the status or claim may have changed since the first read.
+      const [current] = await this.database.db.select().from(notes).where(eq(notes.id, id)).limit(1);
+      if (!current) throw new AppError('NOT_FOUND');
+      const lock = noteLock(current, { authorBanned: user.bannedAt !== null, now: new Date() });
+      const code = lock.lockReason ? editRefusalCode(lock.lockReason) : 'INVALID_TRANSITION';
+      await this.recordTransitionFailure(user, id, 'note.updated', current.status, {
         fields: Object.keys(input),
-      });
-      throw new AppError('INVALID_TRANSITION');
+        lockReason: lock.lockReason,
+      }, code);
+      throw new AppError(code);
     }
 
     await this.invalidateCache(id, updated.authorId);
@@ -320,10 +343,58 @@ export class NotesService {
       message: 'Note updated.',
       entityType: 'note',
       entityId: id,
-      metadata: { fields: Object.keys(input) },
+      metadata: { fields: Object.keys(input), status: updated.status },
     });
 
     return this.get(user, id);
+  }
+
+  /**
+   * "Start a new draft from it": copies title, text and kind of one of the writer's own
+   * notes (any status) into a fresh DRAFT. Images are not copied.
+   */
+  async duplicate(user: AuthenticatedUser, id: string): Promise<NoteDto> {
+    const [source] = await this.database.db.select().from(notes).where(eq(notes.id, id)).limit(1);
+    if (!source) throw new AppError('NOT_FOUND');
+    if (source.authorId !== user.id) throw new AppError('NOTE_NOT_OWNED');
+
+    const [row] = await this.database.db
+      .insert(notes)
+      .values({
+        authorId: user.id,
+        title: source.title,
+        content: sanitizeNoteHtml(source.content),
+        category: source.category,
+        status: 'DRAFT',
+      })
+      .returning();
+    if (!row) throw new AppError('INTERNAL');
+
+    await this.audit.record({
+      actor: user,
+      action: 'note.duplicated',
+      outcome: 'SUCCESS',
+      severity: 'INFO',
+      messageCode: 'NOTE_DUPLICATED',
+      message: 'Note copied into a new draft.',
+      entityType: 'note',
+      entityId: row.id,
+      metadata: { sourceId: source.id, sourceStatus: source.status, title: row.title },
+    });
+
+    return {
+      ...toNoteSummary({
+        note: row,
+        authorName: user.name,
+        authorBannedAt: user.bannedAt,
+        likeCount: 0,
+        commentCount: 0,
+        shareCount: 0,
+      }),
+      content: row.content,
+      reviews: [],
+      attachments: [],
+    };
   }
 
   async remove(user: AuthenticatedUser, id: string): Promise<void> {
@@ -383,7 +454,7 @@ export class NotesService {
     }
 
     const rows = await this.database.db
-      .select({ note: notes, authorName: users.name, ...noteCountColumns })
+      .select({ note: notes, ...noteAuthorColumns, ...noteCountColumns })
       .from(notes)
       .innerJoin(users, eq(users.id, notes.authorId))
       .where(and(...conditions))
@@ -443,7 +514,7 @@ export class NotesService {
 
   private async loadNote(id: string): Promise<NoteViewRow | null> {
     const [row] = await this.database.db
-      .select({ note: notes, authorName: users.name, ...noteCountColumns })
+      .select({ note: notes, ...noteAuthorColumns, ...noteCountColumns })
       .from(notes)
       .innerJoin(users, eq(users.id, notes.authorId))
       .where(eq(notes.id, id))
@@ -481,14 +552,18 @@ export class NotesService {
     action: string,
     status: NoteRow['status'],
     metadata?: Record<string, unknown>,
+    code: ErrorCode = 'INVALID_TRANSITION',
   ): Promise<void> {
     await this.audit.record({
       actor,
       action,
       outcome: 'FAILURE',
-      severity: 'WARN',
-      messageCode: 'INVALID_TRANSITION',
-      message: 'Requested status transition is not allowed from the current status.',
+      severity: code === 'INVALID_TRANSITION' ? 'WARN' : errors[code].severity,
+      messageCode: code,
+      message:
+        code === 'INVALID_TRANSITION'
+          ? 'Requested status transition is not allowed from the current status.'
+          : errors[code].admin,
       entityType: 'note',
       entityId: noteId,
       metadata: { status, ...metadata },

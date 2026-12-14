@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { BadgeCheck, Clock, Loader2, MapPin, Sparkles, UserRound } from 'lucide-react';
+import { BadgeCheck, Clock, MapPin, Sparkles, UserRound } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   countryName,
@@ -16,6 +16,8 @@ import { queryKeys } from '@/lib/query-keys';
 import { formatDate } from '@/lib/format';
 import { canWriteRole, roleLabel } from '@/lib/labels';
 import { initials } from '@/lib/utils';
+import { WhyDisabled } from '@/components/account/why-disabled';
+import { CountUp } from '@/components/motion/count-up';
 import { PageHeader } from '@/components/page-header';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -155,7 +157,7 @@ function TrustBadge({ user }: { user: PublicUserDto }) {
   return (
     <Badge variant="muted">
       <Sparkles aria-hidden="true" />
-      {count} of {TRUST_THRESHOLD} approvals to trusted
+      <CountUp value={count} /> of {TRUST_THRESHOLD} approvals to trusted
     </Badge>
   );
 }
@@ -178,23 +180,65 @@ function TimezoneLine({ user }: { user: PublicUserDto }) {
   );
 }
 
+function candidateFrom(values: Values): UpdateProfileInput {
+  return {
+    name: values.name.trim(),
+    phone: values.phone.trim(),
+    profession: values.profession.trim(),
+    bio: values.bio.trim(),
+    details: values.details.trim(),
+    address: values.address.trim(),
+    city: values.city.trim(),
+    country: values.country,
+  };
+}
+
 function ProfileForm({ user }: { user: PublicUserDto }) {
   const queryClient = useQueryClient();
   const [values, setValues] = useState<Values>(() => valuesFrom(user));
-  const [errors, setErrors] = useState<Errors>({});
+  const [saved, setSaved] = useState<Values>(() => valuesFrom(user));
+  const [touched, setTouched] = useState<Partial<Record<ProfileField, boolean>>>({});
+  const [serverErrors, setServerErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string | null>(null);
 
   const set = (field: ProfileField) => (value: string) => {
     setValues((current) => ({ ...current, [field]: value }));
-    if (errors[field]) setErrors((current) => ({ ...current, [field]: undefined }));
+    setTouched((current) => (current[field] ? current : { ...current, [field]: true }));
+    if (serverErrors[field]) setServerErrors((current) => ({ ...current, [field]: undefined }));
   };
+
+  // Checked live, so Save explains itself before it is pressed.
+  const check = useMemo(() => {
+    const candidate = candidateFrom(values);
+    const baseline = candidateFrom(saved);
+    const dirty = PROFILE_FIELDS.some((field) => candidate[field] !== baseline[field]);
+    const parsed = updateProfileSchema.safeParse(candidate);
+    const fieldErrors: Errors = {};
+    if (!parsed.success) {
+      const flat = parsed.error.flatten().fieldErrors;
+      for (const field of PROFILE_FIELDS) {
+        const message = flat[field]?.[0];
+        if (message) fieldErrors[field] = message;
+      }
+    }
+    return { dirty, parsed, fieldErrors };
+  }, [values, saved]);
+
+  // Live errors show only for fields the writer has changed; the server has the last word.
+  const errors: Errors = {};
+  for (const field of PROFILE_FIELDS) {
+    const message = serverErrors[field] ?? (touched[field] ? check.fieldErrors[field] : undefined);
+    if (message) errors[field] = message;
+  }
 
   const mutation = useMutation({
     mutationFn: (input: UpdateProfileInput) => updateMe(input),
-    onSuccess: ({ user: saved, notice }) => {
-      queryClient.setQueryData(queryKeys.authMe, saved);
-      setValues(valuesFrom(saved));
-      setErrors({});
+    onSuccess: ({ user: savedUser, notice }) => {
+      queryClient.setQueryData(queryKeys.authMe, savedUser);
+      setValues(valuesFrom(savedUser));
+      setSaved(valuesFrom(savedUser));
+      setTouched({});
+      setServerErrors({});
       setFormError(null);
       toast.success(notice?.text ?? 'Your profile is saved.');
     },
@@ -207,7 +251,7 @@ function ProfileForm({ user }: { user: PublicUserDto }) {
           const message = fields.fieldErrors[field]?.[0];
           if (message) next[field] = message;
         }
-        setErrors(next);
+        setServerErrors(next);
         setFormError(fields.formErrors[0] ?? null);
         toast.error(fields.formErrors[0] ?? 'A few fields need a second look.');
         return;
@@ -222,31 +266,22 @@ function ProfileForm({ user }: { user: PublicUserDto }) {
     event.preventDefault();
     if (mutation.isPending) return;
     setFormError(null);
-    const candidate: UpdateProfileInput = {
-      name: values.name.trim(),
-      phone: values.phone.trim(),
-      profession: values.profession.trim(),
-      bio: values.bio.trim(),
-      details: values.details.trim(),
-      address: values.address.trim(),
-      city: values.city.trim(),
-      country: values.country,
-    };
-    const parsed = updateProfileSchema.safeParse(candidate);
+    const { parsed } = check;
+    if (!check.dirty) return;
     if (!parsed.success) {
-      const flat = parsed.error.flatten().fieldErrors;
-      const next: Errors = {};
-      for (const field of PROFILE_FIELDS) {
-        const message = flat[field]?.[0];
-        if (message) next[field] = message;
-      }
-      setErrors(next);
+      setTouched(Object.fromEntries(PROFILE_FIELDS.map((field) => [field, true])));
       return;
     }
     mutation.mutate(parsed.data);
   };
 
   const pending = mutation.isPending;
+  const firstProblem = PROFILE_FIELDS.map((field) => check.fieldErrors[field]).find(Boolean);
+  const saveBlocked = pending
+    ? null
+    : !check.dirty
+      ? 'Change something first.'
+      : (firstProblem ?? null);
 
   const textField = (
     field: ProfileField,
@@ -374,10 +409,25 @@ function ProfileForm({ user }: { user: PublicUserDto }) {
             </Section>
 
             <div className="flex flex-col gap-3 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-end">
-              <Button type="submit" disabled={pending}>
-                {pending && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
-                {pending ? 'Saving…' : 'Save changes'}
-              </Button>
+              {check.dirty && !pending && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    setValues(saved);
+                    setTouched({});
+                    setServerErrors({});
+                    setFormError(null);
+                  }}
+                >
+                  Undo changes
+                </Button>
+              )}
+              <WhyDisabled reason={saveBlocked} align="end">
+                <Button type="submit" disabled={Boolean(saveBlocked)} loading={pending}>
+                  {pending ? 'Saving…' : 'Save changes'}
+                </Button>
+              </WhyDisabled>
             </div>
           </form>
 

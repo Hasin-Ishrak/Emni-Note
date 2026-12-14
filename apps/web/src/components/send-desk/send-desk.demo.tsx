@@ -65,12 +65,21 @@ export function SendDeskDemo({ count = 10, tick = 140 }: SendDeskDemoProps) {
         const item = current[sendingIndex];
         const progress = Math.min(100, (item?.progress ?? 0) + 9 + Math.round(Math.random() * 10));
         if (progress < 100) {
-          return current.map((entry, index) => (index === sendingIndex ? { ...entry, progress } : entry));
+          return current.map((entry, index) =>
+            index === sendingIndex ? { ...entry, progress } : entry,
+          );
         }
-        const failure = item && !retried.current.has(item.id) ? FAIL_AT.get(sendingIndex) : undefined;
-        const state: SendDeskItem['state'] = failure ? 'failed' : REVIEW_AT.has(sendingIndex) ? 'review' : 'sent';
+        const failure =
+          item && !retried.current.has(item.id) ? FAIL_AT.get(sendingIndex) : undefined;
+        const state: SendDeskItem['state'] = failure
+          ? 'failed'
+          : REVIEW_AT.has(sendingIndex)
+            ? 'review'
+            : 'sent';
         return current.map((entry, index) =>
-          index === sendingIndex ? { ...entry, state, progress: undefined, error: failure ?? null } : entry,
+          index === sendingIndex
+            ? { ...entry, state, progress: undefined, error: failure ?? null }
+            : entry,
         );
       });
     }, tick);

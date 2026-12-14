@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
+import { motion } from 'framer-motion';
 import { ArrowRight, BookOpen, Feather, Search, Sparkles } from 'lucide-react';
 import type { NoteCategory } from '@emni/shared';
 import { getPublicNotes } from '@/lib/api';
@@ -24,6 +25,7 @@ import { Input } from '@/components/ui/input';
 import { Pagination } from '@/components/ui/pagination';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
+import { springs } from '@/lib/motion';
 
 const CATEGORY_OPTIONS: { value: NoteCategory | 'ALL'; label: string }[] = [
   { value: 'ALL', label: 'Everything' },
@@ -209,7 +211,7 @@ function FeedContent() {
               </div>
 
               <aside data-reveal className="hidden lg:block" aria-label="About this desk">
-                <div className="surface relative p-6">
+                <div className="surface surface-hover relative p-6">
                   <p className="serif-italic text-xl leading-snug text-foreground">
                     Two kinds of writing live here.
                   </p>
@@ -279,13 +281,21 @@ function FeedContent() {
                         onClick={() => handleCategory(option.value)}
                         aria-pressed={active}
                         className={cn(
-                          'min-h-10 rounded-full px-4 text-sm transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+                          'relative min-h-11 rounded-full px-4 text-sm transition-colors duration-200 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:active:scale-100',
                           active
-                            ? 'bg-brand font-medium text-brand-foreground shadow-sm'
+                            ? 'font-medium text-brand-foreground'
                             : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground',
                         )}
                       >
-                        {option.label}
+                        {active && (
+                          <motion.span
+                            layoutId="feed-category-active"
+                            transition={springs.snappy}
+                            aria-hidden="true"
+                            className="absolute inset-0 rounded-full bg-brand shadow-sm"
+                          />
+                        )}
+                        <span className="relative">{option.label}</span>
                       </button>
                     );
                   })}

@@ -9,14 +9,16 @@ import {
   ArrowDownToLine,
   ArrowUp,
   ArrowUpToLine,
+  BookOpenText,
+  Eye,
   Hourglass,
   ImageIcon,
   Loader2,
   MoreHorizontal,
-  PenLine,
   Plus,
   RotateCcw,
   Send,
+  Trash2,
   Undo2,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -31,10 +33,11 @@ import {
   moveQueueItem,
   postAllQueue,
 } from '@/lib/api';
-import { queueKeys } from '@/lib/query-keys';
+import { useAuth } from '@/lib/auth-context';
+import { queryKeys, queueKeys } from '@/lib/query-keys';
 import type { SseConnection } from '@/lib/sse';
 import { pluralize } from '@/lib/format';
-import { categoryLabel } from '@/lib/labels';
+import { READ_ONLY_COPY, categoryLabel } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 import {
   DataTable,
@@ -47,6 +50,9 @@ import {
   useDataTableQuery,
 } from '@/components/data-table';
 import { describeMediaErrorParts } from '@/components/media/media-errors';
+import { WhyDisabled } from '@/components/account/why-disabled';
+import { RowReveal, TableTotal } from '@/components/moderation/table-motion';
+import { CountUp } from '@/components/motion/count-up';
 import { useSendDeskEvents } from '@/components/send-desk/send-desk-provider';
 import { PageHeader } from '@/components/page-header';
 import { QueryError } from '@/components/query-error';
@@ -58,10 +64,13 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
+import { PostDetailSheet } from '../posts/_components/post-detail-sheet';
+import { useNoteLifecycle } from '../posts/_components/use-note-lifecycle';
 import { DidNotSend, attachmentNameFor } from './_components/did-not-send';
 
 type MoveTo = 'top' | 'up' | 'down' | 'bottom';
@@ -97,7 +106,7 @@ const baseColumns: ColumnDef<QueueRowDto, unknown>[] = [
             : 'bg-muted text-foreground/80',
         )}
       >
-        {row.original.position}
+        <CountUp value={row.original.position} />
       </span>
     ),
   },
@@ -108,11 +117,16 @@ const baseColumns: ColumnDef<QueueRowDto, unknown>[] = [
     enableHiding: false,
     meta: { label: 'Note' },
     cell: ({ row }) => (
-      <DataTableTruncate
-        text={row.original.title}
-        maxWidth="22rem"
-        className="font-serif text-base font-medium"
-      />
+      <div className="min-w-0 space-y-0.5">
+        <DataTableTruncate
+          text={row.original.title}
+          maxWidth="22rem"
+          className="font-serif text-base font-medium"
+        />
+        {row.original.status === 'QUEUED' && (
+          <p className="text-2xs text-muted-foreground">Take it out to make changes</p>
+        )}
+      </div>
     ),
   },
   {
@@ -182,7 +196,16 @@ function WaitingRoomTable({
   retryingId: string | null;
 }) {
   const queryClient = useQueryClient();
+  const { isBanned } = useAuth();
   const [removing, setRemoving] = useState<QueueRowDto | null>(null);
+  const [viewId, setViewId] = useState<string | null>(null);
+  const [viewOpen, setViewOpen] = useState(false);
+  const lifecycle = useNoteLifecycle({
+    onDeleted: (noteId) => {
+      if (noteId === viewId) setViewOpen(false);
+    },
+  });
+  const { handlers } = lifecycle;
 
   const query = useDataTableQuery({ columns: baseColumns });
   const list = useQuery({
@@ -200,10 +223,14 @@ function WaitingRoomTable({
     void queryClient
       .invalidateQueries({ queryKey: ['notes'] }, { cancelRefetch: false })
       .catch(() => undefined);
+    void queryClient
+      .invalidateQueries({ queryKey: queryKeys.dashboardOverview }, { cancelRefetch: false })
+      .catch(() => undefined);
   };
 
   const moveMutation = useMutation({
-    mutationFn: ({ row, to }: { row: QueueRowDto; to: MoveTo }) => moveQueueItem(row.noteId, { to }),
+    mutationFn: ({ row, to }: { row: QueueRowDto; to: MoveTo }) =>
+      moveQueueItem(row.noteId, { to }),
     onSuccess: ({ notice }, { to }) => toast.success(notice?.text ?? MOVE_LINES[to]),
     onError: (error) => {
       if (isAbortError(error)) return;
@@ -240,7 +267,10 @@ function WaitingRoomTable({
         cell: ({ row }) => {
           const code = row.original.lastErrorCode;
           if (!code) return <span className="text-sm text-muted-foreground">All clear</span>;
-          const parts = describeMediaErrorParts(code, attachmentNameFor(batch, row.original.noteId));
+          const parts = describeMediaErrorParts(
+            code,
+            attachmentNameFor(batch, row.original.noteId),
+          );
           const retrying = retryingId === row.original.noteId;
           return (
             <div className="max-w-[18rem] space-y-1">
@@ -248,15 +278,17 @@ function WaitingRoomTable({
                 <span className="font-medium">{parts.title}</span> {parts.reason}
               </p>
               {parts.retryable && !row.original.inBatch && row.original.status === 'QUEUED' && (
-                <Button
-                  variant="link"
-                  className="text-xs"
-                  onClick={() => retry(row.original.noteId)}
-                  disabled={retrying}
-                >
-                  <RotateCcw className="mr-1 size-3" aria-hidden="true" />
-                  Retry now
-                </Button>
+                <WhyDisabled reason={isBanned ? READ_ONLY_COPY.write : null}>
+                  <Button
+                    variant="link"
+                    className="text-xs"
+                    onClick={() => retry(row.original.noteId)}
+                    disabled={retrying || isBanned}
+                  >
+                    <RotateCcw className="mr-1 size-3" aria-hidden="true" />
+                    Retry now
+                  </Button>
+                </WhyDisabled>
               )}
             </div>
           );
@@ -270,8 +302,16 @@ function WaitingRoomTable({
         header: () => <span className="sr-only">Actions</span>,
         cell: ({ row }) => {
           const note = row.original;
-          const { canRaise, canLower } = moveBounds(note, sending, used);
+          const bounds = moveBounds(note, sending, used);
+          const canRaise = bounds.canRaise && !isBanned;
+          const canLower = bounds.canLower && !isBanned;
           const sendingNow = note.status === 'PUBLISHING';
+          const writeReason = isBanned
+            ? READ_ONLY_COPY.short
+            : sendingNow
+              ? 'Wait until it finishes sending.'
+              : null;
+          const lifecycleNote = { id: note.noteId, title: note.title, status: note.status };
           return (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -289,16 +329,41 @@ function WaitingRoomTable({
                   )}
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuItem disabled={!canRaise} onSelect={() => move({ row: note, to: 'top' })}>
+              <DropdownMenuContent align="end" className="w-64">
+                <DropdownMenuLabel className="truncate">{note.title}</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setViewId(note.noteId);
+                    setViewOpen(true);
+                  }}
+                >
+                  <Eye className="size-4" aria-hidden="true" />
+                  View details
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => handlers.preview(lifecycleNote)}>
+                  <BookOpenText className="size-4" aria-hidden="true" />
+                  Preview
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  disabled={!canRaise}
+                  onSelect={() => move({ row: note, to: 'top' })}
+                >
                   <ArrowUpToLine className="size-4" aria-hidden="true" />
                   Move to the front
                 </DropdownMenuItem>
-                <DropdownMenuItem disabled={!canRaise} onSelect={() => move({ row: note, to: 'up' })}>
+                <DropdownMenuItem
+                  disabled={!canRaise}
+                  onSelect={() => move({ row: note, to: 'up' })}
+                >
                   <ArrowUp className="size-4" aria-hidden="true" />
                   Move up one
                 </DropdownMenuItem>
-                <DropdownMenuItem disabled={!canLower} onSelect={() => move({ row: note, to: 'down' })}>
+                <DropdownMenuItem
+                  disabled={!canLower}
+                  onSelect={() => move({ row: note, to: 'down' })}
+                >
                   <ArrowDown className="size-4" aria-hidden="true" />
                   Move down one
                 </DropdownMenuItem>
@@ -310,15 +375,33 @@ function WaitingRoomTable({
                   Move to the end
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem asChild disabled={sendingNow}>
-                  <Link href={`/dashboard/notes/${note.noteId}/edit`}>
-                    <PenLine className="size-4" aria-hidden="true" />
-                    Edit
-                  </Link>
+                <DropdownMenuItem
+                  disabled={Boolean(writeReason)}
+                  onSelect={() => setRemoving(note)}
+                  className="items-start"
+                >
+                  <Undo2 className="mt-0.5 size-4" aria-hidden="true" />
+                  <span className="flex min-w-0 flex-col">
+                    <span>Take out of the waiting room</span>
+                    <span className="text-2xs font-normal text-muted-foreground">
+                      {writeReason ?? 'Take it out to make changes'}
+                    </span>
+                  </span>
                 </DropdownMenuItem>
-                <DropdownMenuItem disabled={sendingNow} onSelect={() => setRemoving(note)}>
-                  <Undo2 className="size-4" aria-hidden="true" />
-                  Take out of the waiting room
+                <DropdownMenuItem
+                  disabled={Boolean(writeReason)}
+                  onSelect={() => handlers.remove(lifecycleNote)}
+                  className="items-start text-destructive focus:text-destructive"
+                >
+                  <Trash2 className="mt-0.5 size-4" aria-hidden="true" />
+                  <span className="flex min-w-0 flex-col">
+                    <span>Delete</span>
+                    {writeReason && (
+                      <span className="text-2xs font-normal text-muted-foreground">
+                        {writeReason}
+                      </span>
+                    )}
+                  </span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -326,12 +409,13 @@ function WaitingRoomTable({
         },
       },
     ],
-    [batch, sending, used, retry, retryingId, movingId, move],
+    [batch, sending, used, retry, retryingId, movingId, move, isBanned, handlers],
   );
 
+  const rows = list.data?.data ?? [];
   const { table } = useDataTable({
     columns,
-    data: list.data?.data ?? [],
+    data: rows,
     pageInfo: list.data?.pageInfo,
     enableRowSelection: false,
     getRowId: (row) => row.noteId,
@@ -346,23 +430,36 @@ function WaitingRoomTable({
 
   return (
     <>
-      <DataTable
-        table={table}
-        isFetching={list.isFetching}
-        noun={['note', 'notes']}
-        empty={
-          <div className="mx-auto max-w-sm space-y-1.5">
-            <Hourglass className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
-            <p className="font-serif text-lg font-medium">The waiting room is empty.</p>
-            <p className="text-sm text-muted-foreground">
-              When a note feels ready, open it and choose Add to the waiting room. It will wait
-              here for its turn.
-            </p>
-          </div>
-        }
-      >
-        <DataTableToolbar table={table} searchPlaceholder="Search waiting notes…" />
-      </DataTable>
+      <RowReveal rowsKey={rows.map((row) => row.noteId).join()}>
+        <DataTable
+          table={table}
+          isFetching={list.isFetching}
+          noun={['note', 'notes']}
+          empty={
+            <div className="mx-auto max-w-sm space-y-1.5">
+              <Hourglass className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
+              <p className="font-serif text-lg font-medium">The waiting room is empty.</p>
+              <p className="text-sm text-muted-foreground">
+                When a note feels ready, open it and choose Add to the waiting room. It will wait
+                here for its turn.
+              </p>
+            </div>
+          }
+        >
+          <DataTableToolbar table={table} searchPlaceholder="Search waiting notes…">
+            <TableTotal total={list.data?.pageInfo.total} noun={['note', 'notes']} />
+          </DataTableToolbar>
+        </DataTable>
+      </RowReveal>
+
+      <PostDetailSheet
+        noteId={viewId}
+        open={viewOpen}
+        onOpenChange={setViewOpen}
+        handlers={handlers}
+        busy={lifecycle.busy}
+      />
+      {lifecycle.dialogs}
 
       <ConfirmDialog
         open={Boolean(removing)}
@@ -392,8 +489,28 @@ function batchLine(batch: QueueBatchDto | null): string | null {
   return `Sending now. ${finished} of ${batch.total} ${batch.total === 1 ? 'has' : 'have'} gone out.`;
 }
 
+function sendAllReason({
+  banned,
+  running,
+  waiting,
+  readyToSend,
+}: {
+  banned: boolean;
+  running: boolean;
+  waiting: number;
+  readyToSend: number;
+}): string | null {
+  if (banned) return READ_ONLY_COPY.write;
+  if (running) return 'A send is already on its way. Wait for it to finish.';
+  if (readyToSend === 0) {
+    return waiting > 0 ? 'Everything waiting is already on its way.' : 'Nothing is waiting yet.';
+  }
+  return null;
+}
+
 function WaitingRoom() {
   const queryClient = useQueryClient();
+  const { isBanned } = useAuth();
   const { connection, batch, retry, retryingId } = useSendDeskEvents();
   const [confirmOpen, setConfirmOpen] = useState(false);
 
@@ -437,39 +554,44 @@ function WaitingRoom() {
   });
 
   const status = batchLine(liveBatch);
+  const sendBlocked = sendAllReason({
+    banned: isBanned,
+    running: Boolean(liveBatch?.running),
+    waiting,
+    readyToSend,
+  });
 
   return (
     <div>
       <PageHeader
         label="Writing"
         title="Your waiting room."
-        description="Finished notes wait here in the order you choose. When you send them, they leave one by one, so the desk stays calm and nothing gets lost on the way."
+        description="Notes you line up leave one by one when you send them, so nothing gets lost on the way."
         actions={
           <>
-            <Button asChild variant="outline">
-              <Link href="/dashboard/notes/new">
-                <Plus className="size-4" aria-hidden="true" />
-                New note
-              </Link>
-            </Button>
-            <Button
-              onClick={() => setConfirmOpen(true)}
-              disabled={readyToSend === 0 || postAll.isPending}
-              title={
-                readyToSend === 0
-                  ? waiting > 0
-                    ? 'Everything waiting is already on its way.'
-                    : 'Nothing is waiting yet.'
-                  : undefined
-              }
-            >
-              {postAll.isPending ? (
-                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Send className="size-4" aria-hidden="true" />
-              )}
-              Send all{readyToSend > 0 ? ` (${readyToSend})` : ''}
-            </Button>
+            <WhyDisabled reason={isBanned ? READ_ONLY_COPY.write : null}>
+              <Button asChild variant="outline" disabled={isBanned}>
+                <Link href="/dashboard/notes/new" tabIndex={isBanned ? -1 : undefined}>
+                  <Plus className="size-4" aria-hidden="true" />
+                  New note
+                </Link>
+              </Button>
+            </WhyDisabled>
+            <WhyDisabled reason={sendBlocked} align="end">
+              <Button
+                onClick={() => setConfirmOpen(true)}
+                disabled={Boolean(sendBlocked)}
+                loading={postAll.isPending}
+              >
+                {!postAll.isPending && <Send className="size-4" aria-hidden="true" />}
+                Send all
+                {readyToSend > 0 && !sendBlocked && (
+                  <span className="tabular">
+                    (<CountUp value={readyToSend} />)
+                  </span>
+                )}
+              </Button>
+            </WhyDisabled>
           </>
         }
       />
@@ -495,25 +617,36 @@ function WaitingRoom() {
           {snapshotQuery.isPending ? (
             <Skeleton className="h-4 w-40" />
           ) : (
-            <span className="text-xs text-muted-foreground">
-              {waiting === 0 && sending === 0
-                ? 'Nothing waiting'
-                : [
-                    waiting > 0 ? `${pluralize(waiting, 'note')} waiting` : null,
-                    sending > 0
-                      ? sending === 1
-                        ? 'one on its way'
-                        : `${sending} on their way`
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(', ')}
+            <span className="text-xs text-muted-foreground tabular">
+              {waiting === 0 && sending === 0 ? (
+                'Nothing waiting'
+              ) : (
+                <>
+                  {waiting > 0 && (
+                    <>
+                      <CountUp value={waiting} /> {waiting === 1 ? 'note' : 'notes'} waiting
+                    </>
+                  )}
+                  {waiting > 0 && sending > 0 && ', '}
+                  {sending > 0 &&
+                    (sending === 1 ? (
+                      'one on its way'
+                    ) : (
+                      <>
+                        <CountUp value={sending} /> on their way
+                      </>
+                    ))}
+                </>
+              )}
             </span>
           )}
         </div>
         {status && (
           <span className="inline-flex items-center gap-2 text-xs font-medium text-foreground/80">
-            <Loader2 className="size-3.5 animate-spin text-brand motion-reduce:animate-none" aria-hidden="true" />
+            <Loader2
+              className="size-3.5 animate-spin text-brand motion-reduce:animate-none"
+              aria-hidden="true"
+            />
             {status}
           </span>
         )}
@@ -529,7 +662,7 @@ function WaitingRoom() {
         />
       </Suspense>
 
-      <DidNotSend batch={liveBatch} onRetry={retry} retryingId={retryingId} />
+      <DidNotSend batch={liveBatch} onRetry={retry} retryingId={retryingId} readOnly={isBanned} />
 
       <ConfirmDialog
         open={confirmOpen}

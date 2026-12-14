@@ -6,13 +6,15 @@ import type { Logger } from 'pino';
 import { redisKeys } from '@emni/shared';
 import { DatabaseService } from '../../database/database.module';
 import { auditLogs, notes, publishJobs } from '../../database/schema';
-import { LOGGER } from '../../common/logger';
+import { LOGGER, plural } from '../../common/logger';
 import { RedisService } from '../../common/redis/redis.module';
-import { withRedisLock } from '../../common/redis/redis-lock';
 import { AuditService } from '../audit/audit.service';
 import { AttachmentsService } from '../attachments/attachments.service';
+import { MediaStoragePort } from '../media/media-storage.port';
 import { QueueService } from '../queue/queue.service';
 import { isStuckPublishJob } from '../queue/drip';
+import { runScheduledJob } from './scheduled-run';
+import { SCHEDULES } from './schedules';
 
 const LOCK_TTL_MS = 240_000;
 const MEDIA_LOCK_TTL_MS = 50 * 60_000;
@@ -35,6 +37,7 @@ export class RecoverySchedulerService {
     private readonly queue: QueueService,
     private readonly attachments: AttachmentsService,
     private readonly audit: AuditService,
+    private readonly media: MediaStoragePort,
     config: ConfigService,
     @Inject(LOGGER) private readonly logger: Logger,
   ) {
@@ -45,12 +48,14 @@ export class RecoverySchedulerService {
   }
 
   /** Every 5 minutes: restart stalled drip chains and stuck sends, prune the audit log. */
-  @Cron('0 */5 * * * *')
+  @Cron(SCHEDULES.recover.cron, { name: SCHEDULES.recover.name })
   async tick(): Promise<void> {
     if (!this.enabled) return;
-    try {
-      const outcome = await withRedisLock(this.redis, redisKeys.schedulerLock, LOCK_TTL_MS, async () => {
-        this.logger.info({ event: 'scheduler.tick' }, 'Scheduler tick started');
+    await runScheduledJob(this.redis, this.logger, {
+      job: 'recover',
+      lockKey: redisKeys.schedulerLock,
+      lockTtlMs: LOCK_TTL_MS,
+      work: async () => {
         const counts = await this.recover();
         const total = counts.chains + counts.publishing;
         if (total > 0) {
@@ -64,29 +69,34 @@ export class RecoverySchedulerService {
             metadata: { ...counts, total },
           });
         }
-        this.logger.info({ event: 'scheduler.recovered', ...counts, total }, 'Scheduler recovery complete');
-        await this.pruneAuditLogs();
-      });
-      if (!outcome.ran) this.logger.info({ event: 'scheduler.lock_skipped' }, 'Scheduler tick skipped; lock held');
-    } catch (error) {
-      this.logger.error({ event: 'scheduler.recovered', err: this.describe(error) }, 'Scheduler tick failed');
-    }
+        const pruned = await this.pruneAuditLogs();
+        return { ...counts, pruned };
+      },
+      summarize: ({ publishing, chains, pruned }) =>
+        `${publishing} stuck, ${plural(chains, 'chain')} restarted, ${plural(pruned, 'audit row')} pruned`,
+      fields: (result) => ({ ...result, retentionDays: this.auditRetentionDays }),
+    });
   }
 
   /** Every hour: delete emni/tmp images older than 24 hours that no note uses. */
-  @Cron('0 0 * * * *')
+  @Cron(SCHEDULES.mediaCleanup.cron, { name: SCHEDULES.mediaCleanup.name })
   async cleanupMedia(): Promise<void> {
     if (!this.enabled) return;
-    try {
-      const outcome = await withRedisLock(this.redis, redisKeys.mediaCleanupLock, MEDIA_LOCK_TTL_MS, () =>
-        this.attachments.cleanupTmp(),
+    if (!this.media.isConfigured()) {
+      this.logger.info(
+        { event: 'scheduler.run', job: 'media cleanup', step: 'skipped' },
+        'media cleanup: skipped, Cloudinary is not configured',
       );
-      if (outcome.ran) {
-        this.logger.info({ event: 'media.cleanup', deleted: outcome.result }, 'Temporary images cleaned up');
-      }
-    } catch (error) {
-      this.logger.error({ event: 'media.cleanup.failed', err: this.describe(error) }, 'Image cleanup failed');
+      return;
     }
+    await runScheduledJob(this.redis, this.logger, {
+      job: 'media cleanup',
+      lockKey: redisKeys.mediaCleanupLock,
+      lockTtlMs: MEDIA_LOCK_TTL_MS,
+      work: () => this.attachments.cleanupTmp(),
+      summarize: (deleted) => `${plural(deleted, 'orphan')} deleted`,
+      fields: (deleted) => ({ deleted }),
+    });
   }
 
   async recover(): Promise<RecoveryCounts> {
@@ -133,17 +143,14 @@ export class RecoverySchedulerService {
     return recovered;
   }
 
-  /** Roll off audit rows older than the retention window. */
-  private async pruneAuditLogs(): Promise<void> {
+  /** Roll off audit rows older than the retention window. Returns how many went. */
+  private async pruneAuditLogs(): Promise<number> {
     const cutoff = new Date(Date.now() - this.auditRetentionDays * 86_400_000);
     const deleted = await this.database.db
       .delete(auditLogs)
       .where(lt(auditLogs.createdAt, cutoff))
       .returning({ id: auditLogs.id });
-    this.logger.info(
-      { event: 'scheduler.audit_pruned', deleted: deleted.length, retentionDays: this.auditRetentionDays },
-      'Pruned expired audit rows',
-    );
+    return deleted.length;
   }
 
   private numberFromConfig(config: ConfigService, key: string, fallback: number): number {

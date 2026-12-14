@@ -3,10 +3,13 @@ import { ConfigService } from '@nestjs/config';
 import { Redis } from 'ioredis';
 import type { Logger } from 'pino';
 import { LOGGER } from '../logger';
+import { markRedisShutdown, redisTarget, watchRedisConnection } from './redis-logging';
 
 @Injectable()
 export class RedisService implements OnModuleDestroy {
+  /** Commands: note cache, scheduler locks, SSE replay logs and pub/sub publishing. Logged as `redis:main`. */
   readonly client: Redis;
+  /** Subscriber-mode connection for the SSE hub. Logged as `redis:sub`. */
   readonly subscriber: Redis;
 
   constructor(
@@ -14,24 +17,23 @@ export class RedisService implements OnModuleDestroy {
     @Inject(LOGGER) private readonly logger: Logger,
   ) {
     const url = config.getOrThrow<string>('REDIS_URL');
-    this.client = this.createClient(url, 'emni:client');
-    this.subscriber = this.createClient(url, 'emni:subscriber');
+    this.client = this.createClient(url, 'main');
+    this.subscriber = this.createClient(url, 'sub');
   }
 
-  private createClient(url: string, name: string): Redis {
+  /** `redis://localhost:6380/1` (credentials masked). */
+  get target(): string {
+    return redisTarget(this.client.options);
+  }
+
+  private createClient(url: string, label: string): Redis {
     const client = new Redis(url, {
-      connectionName: name,
+      connectionName: `emni:${label}`,
       maxRetriesPerRequest: 3,
       enableReadyCheck: true,
       retryStrategy: (times) => Math.min(times * 200, 3000),
     });
-    client.on('connect', () => this.logger.info({ event: 'redis.connect', name }, 'Redis connected'));
-    client.on('reconnecting', () =>
-      this.logger.warn({ event: 'redis.reconnect', name }, 'Redis reconnecting'),
-    );
-    client.on('error', (error) =>
-      this.logger.error({ event: 'redis.command.failed', name, err: error.message }, 'Redis error'),
-    );
+    watchRedisConnection(client, label, this.logger);
     return client;
   }
 
@@ -42,6 +44,7 @@ export class RedisService implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    markRedisShutdown();
     await Promise.allSettled([this.client.quit(), this.subscriber.quit()]);
   }
 }

@@ -24,6 +24,8 @@ const ADMIN_EMAIL = process.env.SMOKE_ADMIN_EMAIL ?? 'admin@gmail.com';
 const ADMIN_PASSWORD = process.env.SMOKE_ADMIN_PASSWORD ?? '1234';
 const MODERATOR_EMAIL = process.env.SMOKE_MODERATOR_EMAIL ?? 'moderator@gmail.com';
 const MODERATOR_PASSWORD = process.env.SMOKE_MODERATOR_PASSWORD ?? '1234';
+const VIEWER_EMAIL = process.env.SMOKE_VIEWER_EMAIL ?? 'viewer@emni.dev';
+const VIEWER_PASSWORD = process.env.SMOKE_VIEWER_PASSWORD ?? '1234';
 // Must match the API's TRUST_THRESHOLD.
 const TRUST_THRESHOLD = Number(process.env.SMOKE_TRUST_THRESHOLD ?? 3);
 
@@ -38,7 +40,8 @@ function cookieHeader(j) {
 async function req(j, method, path, body) {
   const h = {};
   if (j.cookies.size) h.cookie = cookieHeader(j);
-  if (method !== 'GET' && j.cookies.get('emni_csrf')) h['x-csrf-token'] = j.cookies.get('emni_csrf');
+  if (method !== 'GET' && j.cookies.get('emni_csrf'))
+    h['x-csrf-token'] = j.cookies.get('emni_csrf');
   if (body !== undefined) h['content-type'] = 'application/json';
   const res = await fetch(BASE + path, {
     method,
@@ -76,6 +79,8 @@ const NEW_PASSWORD = 'Quieter456!';
 const author = jar();
 const admin = jar();
 const moderator = jar();
+const writer2 = jar();
+let writer2Id;
 const created = [];
 const moderatorNotes = [];
 let authorId;
@@ -189,9 +194,17 @@ try {
     `status ${otherMe.status}`,
   );
   const ownMe = await req(author, 'GET', '/auth/me');
-  check('current session keeps working without a refresh', ownMe.status === 200, `status ${ownMe.status}`);
+  check(
+    'current session keeps working without a refresh',
+    ownMe.status === 200,
+    `status ${ownMe.status}`,
+  );
   const otherRefresh = await req(other, 'POST', '/auth/refresh');
-  check('other session is signed out', otherRefresh.status === 401, `status ${otherRefresh.status}`);
+  check(
+    'other session is signed out',
+    otherRefresh.status === 401,
+    `status ${otherRefresh.status}`,
+  );
   const ownRefresh = await req(author, 'POST', '/auth/refresh');
   check(
     'current session survives the change',
@@ -255,7 +268,11 @@ try {
     JSON.stringify(postAll.body?.data),
   );
 
-  const afterPublish = await waitForStatus(author, noteId, ['PENDING_REVIEW', 'PUBLISHED', 'FAILED']);
+  const afterPublish = await waitForStatus(author, noteId, [
+    'PENDING_REVIEW',
+    'PUBLISHED',
+    'FAILED',
+  ]);
   check('worker moved note to PENDING_REVIEW', afterPublish === 'PENDING_REVIEW', afterPublish);
   check(
     'queue is empty after the job',
@@ -272,7 +289,11 @@ try {
     JSON.stringify(firstJobs.body?.data?.[0] ?? firstJobs.body).slice(0, 160),
   );
   const strangerJobs = await req(jar(), 'GET', `/notes/${noteId}/jobs`);
-  check('anonymous cannot read the job history', strangerJobs.status === 401, `status ${strangerJobs.status}`);
+  check(
+    'anonymous cannot read the job history',
+    strangerJobs.status === 401,
+    `status ${strangerJobs.status}`,
+  );
 
   const adminLogin = await req(admin, 'POST', '/auth/login', {
     email: ADMIN_EMAIL,
@@ -305,7 +326,11 @@ try {
   const modUsers = await req(moderator, 'GET', '/users');
   check('moderator cannot list users', modUsers.status === 403, `status ${modUsers.status}`);
   const modAudit = await req(moderator, 'GET', '/audit');
-  check('moderator cannot read the audit log', modAudit.status === 403, `status ${modAudit.status}`);
+  check(
+    'moderator cannot read the audit log',
+    modAudit.status === 403,
+    `status ${modAudit.status}`,
+  );
   const modTrust = await req(moderator, 'PATCH', `/users/${authorId}/trust`, { trusted: true });
   check('moderator cannot change trust', modTrust.status === 403, `status ${modTrust.status}`);
   const modRole = await req(moderator, 'PATCH', `/users/${authorId}/role`, { role: 'ADMIN' });
@@ -380,7 +405,11 @@ try {
     `status ${audit.status} ${JSON.stringify(audit.body?.pageInfo)}`,
   );
   const authorAudit = await req(author, 'GET', '/audit?page=1&perPage=1');
-  check('author blocked from audit log', authorAudit.status === 403, `status ${authorAudit.status}`);
+  check(
+    'author blocked from audit log',
+    authorAudit.status === 403,
+    `status ${authorAudit.status}`,
+  );
 
   const sseController = new AbortController();
   try {
@@ -417,10 +446,13 @@ try {
   const hidden = await req(moderator, 'POST', `/moderation/notes/${noteId}/hide`, {
     reason: 'Smoke check, hidden on purpose.',
   });
-  const hiddenEvent = await authorStream.waitFor((e) => e.event === 'note.hidden' && e.data?.noteId === noteId);
+  const hiddenEvent = await authorStream.waitFor(
+    (e) => e.event === 'note.hidden' && e.data?.noteId === noteId,
+  );
   check(
     'writer hears note.hidden with the reason',
-    hiddenEvent?.data?.type === 'note.hidden' && hiddenEvent?.data?.reason === 'Smoke check, hidden on purpose.',
+    hiddenEvent?.data?.type === 'note.hidden' &&
+      hiddenEvent?.data?.reason === 'Smoke check, hidden on purpose.',
     JSON.stringify(hiddenEvent?.data ?? null).slice(0, 120),
   );
   check(
@@ -434,15 +466,27 @@ try {
     JSON.stringify(hidden.body?.data?.author),
   );
   const hiddenPublic = await req(jar(), 'GET', `/notes/public/${noteId}`);
-  check('hidden note is gone from public reads (cache purged)', hiddenPublic.status === 404, `status ${hiddenPublic.status}`);
-  const hiddenFeed = await req(jar(), 'GET', `/notes/public?limit=50&q=${encodeURIComponent(`Smoke note ${stamp}`)}`);
+  check(
+    'hidden note is gone from public reads (cache purged)',
+    hiddenPublic.status === 404,
+    `status ${hiddenPublic.status}`,
+  );
+  const hiddenFeed = await req(
+    jar(),
+    'GET',
+    `/notes/public?limit=50&q=${encodeURIComponent(`Smoke note ${stamp}`)}`,
+  );
   check(
     'hidden note is gone from the public feed',
     hiddenFeed.status === 200 && !hiddenFeed.body?.data?.some((n) => n.id === noteId),
     `${hiddenFeed.body?.data?.length} matches`,
   );
   const hiddenComment = await req(author, 'POST', `/notes/${noteId}/comments`, { body: 'Hello?' });
-  check('hidden note takes no new comments', hiddenComment.status === 404, `status ${hiddenComment.status}`);
+  check(
+    'hidden note takes no new comments',
+    hiddenComment.status === 404,
+    `status ${hiddenComment.status}`,
+  );
   const authorView = await req(author, 'GET', `/notes/${noteId}`);
   check(
     'author still sees the hidden note with its reason',
@@ -461,7 +505,11 @@ try {
     `status ${hiddenList.status} total ${hiddenList.body?.pageInfo?.total} by ${hiddenRow?.hiddenBy?.name}`,
   );
   const authorHidden = await req(author, 'GET', '/moderation/hidden');
-  check('author cannot read the hidden list', authorHidden.status === 403, `status ${authorHidden.status}`);
+  check(
+    'author cannot read the hidden list',
+    authorHidden.status === 403,
+    `status ${authorHidden.status}`,
+  );
   const hideAgain = await req(moderator, 'POST', `/moderation/notes/${noteId}/hide`, {});
   check('hiding twice is refused', hideAgain.status === 409, `status ${hideAgain.status}`);
   const unhidden = await req(moderator, 'POST', `/moderation/notes/${noteId}/unhide`);
@@ -470,7 +518,9 @@ try {
     unhidden.status === 200 && unhidden.body?.data?.note?.hiddenAt === null,
     `status ${unhidden.status}`,
   );
-  const unhiddenEvent = await authorStream.waitFor((e) => e.event === 'note.unhidden' && e.data?.noteId === noteId);
+  const unhiddenEvent = await authorStream.waitFor(
+    (e) => e.event === 'note.unhidden' && e.data?.noteId === noteId,
+  );
   check(
     'writer hears note.unhidden',
     unhiddenEvent?.data?.type === 'note.unhidden' && unhiddenEvent?.data?.reason === null,
@@ -512,23 +562,42 @@ try {
   const toTop = await req(author, 'PATCH', `/queue/${last}/position`, { to: 'top' });
   check(
     'move to top',
-    toTop.status === 200 && toTop.body?.data?.position === 1 && toTop.body?.notice?.code === 'QUEUE_MOVED',
+    toTop.status === 200 &&
+      toTop.body?.data?.position === 1 &&
+      toTop.body?.notice?.code === 'QUEUE_MOVED',
     `status ${toTop.status} ${JSON.stringify(toTop.body?.data ?? toTop.body?.error)}`,
   );
   const down = await req(author, 'PATCH', `/queue/${last}/position`, { to: 'down' });
   check('move one down', down.body?.data?.position === 2, `position ${down.body?.data?.position}`);
   const up = await req(author, 'PATCH', `/queue/${last}/position`, { to: 'up' });
   check('move one up', up.body?.data?.position === 1, `position ${up.body?.data?.position}`);
-  const before = await req(author, 'PATCH', `/queue/${dripIds[0]}/position`, { beforeNoteId: dripIds[5] });
-  check('move before another note', before.body?.data?.position === 6, `position ${before.body?.data?.position}`);
-  const bottom = await req(author, 'PATCH', `/queue/${dripIds[1]}/position`, { beforeNoteId: null });
-  check('move to the bottom', bottom.body?.data?.position === 12, `position ${bottom.body?.data?.position}`);
+  const before = await req(author, 'PATCH', `/queue/${dripIds[0]}/position`, {
+    beforeNoteId: dripIds[5],
+  });
+  check(
+    'move before another note',
+    before.body?.data?.position === 6,
+    `position ${before.body?.data?.position}`,
+  );
+  const bottom = await req(author, 'PATCH', `/queue/${dripIds[1]}/position`, {
+    beforeNoteId: null,
+  });
+  check(
+    'move to the bottom',
+    bottom.body?.data?.position === 12,
+    `position ${bottom.body?.data?.position}`,
+  );
   const badMove = await req(author, 'PATCH', `/queue/${dripIds[2]}/position`, { to: 'sideways' });
   check('unknown move rejected', badMove.status === 400, `status ${badMove.status}`);
   const otherMove = await req(moderator, 'PATCH', `/queue/${dripIds[2]}/position`, { to: 'top' });
-  check('cannot move another writer’s note', otherMove.status === 403, `status ${otherMove.status}`);
+  check(
+    'cannot move another writer’s note',
+    otherMove.status === 403,
+    `status ${otherMove.status}`,
+  );
 
-  const expectedOrder = (await req(author, 'GET', '/queue?perPage=50')).body?.data?.map((row) => row.noteId) ?? [];
+  const expectedOrder =
+    (await req(author, 'GET', '/queue?perPage=50')).body?.data?.map((row) => row.noteId) ?? [];
   const dripStream = openSse(author, '/events/stream');
   await dripStream.waitFor((e) => e.event === 'snapshot');
   const dripPost = await req(author, 'POST', '/queue/post-all');
@@ -541,16 +610,28 @@ try {
   const midItems = midBatch.body?.data?.batch?.items ?? [];
   check(
     'only one note of the author is with the worker at a time',
-    midItems.filter((item) => item.state === 'sending').length <= 1 && midBatch.body?.data?.batch?.total === 12,
+    midItems.filter((item) => item.state === 'sending').length <= 1 &&
+      midBatch.body?.data?.batch?.total === 12,
     `${midItems.filter((item) => item.state === 'sending').length} sending of ${midBatch.body?.data?.batch?.total}`,
   );
-  const lastStatus = await waitForStatus(author, expectedOrder.at(-1), ['PENDING_REVIEW', 'PUBLISHED', 'FAILED'], 90_000);
+  const lastStatus = await waitForStatus(
+    author,
+    expectedOrder.at(-1),
+    ['PENDING_REVIEW', 'PUBLISHED', 'FAILED'],
+    90_000,
+  );
   check('the last note of the batch finishes', lastStatus === 'PENDING_REVIEW', lastStatus);
   const runs = [];
   for (const id of expectedOrder) {
     const history = await req(author, 'GET', `/notes/${id}/jobs`);
     const run = history.body?.data?.[0];
-    runs.push({ id, startedAt: Date.parse(run?.startedAt ?? ''), finishedAt: Date.parse(run?.finishedAt ?? ''), status: run?.status, batchId: run?.batchId });
+    runs.push({
+      id,
+      startedAt: Date.parse(run?.startedAt ?? ''),
+      finishedAt: Date.parse(run?.finishedAt ?? ''),
+      status: run?.status,
+      batchId: run?.batchId,
+    });
   }
   check(
     'every note in the batch was sent',
@@ -561,16 +642,29 @@ try {
   for (let i = 1; i < runs.length; i += 1) {
     if (!(runs[i].startedAt >= runs[i - 1].finishedAt)) strictlySequential = false;
   }
-  check('notes finish strictly one after another, in queue order', strictlySequential,
-    runs.map((run) => `${run.startedAt}-${run.finishedAt}`).slice(0, 3).join(' '));
+  check(
+    'notes finish strictly one after another, in queue order',
+    strictlySequential,
+    runs
+      .map((run) => `${run.startedAt}-${run.finishedAt}`)
+      .slice(0, 3)
+      .join(' '),
+  );
   const doneBatch = (await req(author, 'GET', '/queue/batch')).body?.data?.batch;
   check(
     'batch reports 12 done and not running',
     doneBatch?.done === 12 && doneBatch?.running === false && doneBatch?.failed === 0,
     JSON.stringify({ done: doneBatch?.done, running: doneBatch?.running }),
   );
-  const batchEvent = await dripStream.waitFor((e) => e.event === 'queue.batch' && e.data?.done === 12, 5000);
-  check('SSE queue.batch reports the finished batch', Boolean(batchEvent), batchEvent ? 'seen' : 'missing');
+  const batchEvent = await dripStream.waitFor(
+    (e) => e.event === 'queue.batch' && e.data?.done === 12,
+    5000,
+  );
+  check(
+    'SSE queue.batch reports the finished batch',
+    Boolean(batchEvent),
+    batchEvent ? 'seen' : 'missing',
+  );
 
   // A permanent failure: no retries, the code is stored and sent over SSE.
   const emptyNote = await req(author, 'POST', '/notes', {
@@ -582,8 +676,15 @@ try {
   if (emptyId) created.push(emptyId);
   await req(author, 'POST', `/notes/${emptyId}/queue`);
   await req(author, 'POST', '/queue/post-all');
-  const emptyStatus = await waitForStatus(author, emptyId, ['PENDING_REVIEW', 'PUBLISHED', 'FAILED']);
-  const failedEvent = await dripStream.waitFor((e) => e.event === 'note.failed' && e.data?.noteId === emptyId, 5000);
+  const emptyStatus = await waitForStatus(author, emptyId, [
+    'PENDING_REVIEW',
+    'PUBLISHED',
+    'FAILED',
+  ]);
+  const failedEvent = await dripStream.waitFor(
+    (e) => e.event === 'note.failed' && e.data?.noteId === emptyId,
+    5000,
+  );
   check(
     'empty note fails with NOTE_CONTENT_INVALID on SSE',
     emptyStatus === 'FAILED' &&
@@ -618,7 +719,9 @@ try {
   check(
     'my posts filters by status list and category',
     mineFailed.body?.data?.some((n) => n.id === emptyId) &&
-      mineFailed.body?.data?.every((n) => ['FAILED', 'DRAFT'].includes(n.status) && n.category === 'DAILY'),
+      mineFailed.body?.data?.every(
+        (n) => ['FAILED', 'DRAFT'].includes(n.status) && n.category === 'DAILY',
+      ),
     `${mineFailed.body?.pageInfo?.total}`,
   );
   const counts = await req(author, 'GET', '/notes/mine/counts');
@@ -637,8 +740,11 @@ try {
   const roles = await req(author, 'GET', '/reviews/pending');
   check('author blocked from review queue', roles.status === 403, `status ${roles.status}`);
   const rolesPaged = await req(author, 'GET', '/moderation/pending');
-  check('author blocked from paged review queue', rolesPaged.status === 403, `status ${rolesPaged.status}`);
-
+  check(
+    'author blocked from paged review queue',
+    rolesPaged.status === 403,
+    `status ${rolesPaged.status}`,
+  );
 
   // Optional message on decline: the author still sees the decision with an empty body.
   const declineNote = await req(author, 'POST', '/notes', {
@@ -681,7 +787,10 @@ try {
   await req(author, 'POST', '/queue/post-all');
   let waiting = 0;
   for (const id of trustIds) {
-    if ((await waitForStatus(author, id, ['PENDING_REVIEW', 'PUBLISHED', 'FAILED'])) === 'PENDING_REVIEW') {
+    if (
+      (await waitForStatus(author, id, ['PENDING_REVIEW', 'PUBLISHED', 'FAILED'])) ===
+      'PENDING_REVIEW'
+    ) {
       waiting += 1;
     }
   }
@@ -699,7 +808,8 @@ try {
   const trustedMe = await req(author, 'GET', '/auth/me');
   check(
     'author becomes trusted at the threshold',
-    trustedMe.body?.data?.trusted === true && trustedMe.body?.data?.approvedCount === TRUST_THRESHOLD,
+    trustedMe.body?.data?.trusted === true &&
+      trustedMe.body?.data?.approvedCount === TRUST_THRESHOLD,
     `trusted ${trustedMe.body?.data?.trusted} count ${trustedMe.body?.data?.approvedCount}`,
   );
   const trustAudit = await req(admin, 'GET', '/audit?page=1&perPage=20&action=user.trusted');
@@ -725,11 +835,16 @@ try {
   const untrust = await req(admin, 'PATCH', `/users/${authorId}/trust`, { trusted: false });
   check(
     'admin removes trust by hand',
-    untrust.status === 200 && untrust.body?.data?.trusted === false && untrust.body?.data?.approvedCount === 0,
+    untrust.status === 200 &&
+      untrust.body?.data?.trusted === false &&
+      untrust.body?.data?.approvedCount === 0,
     `status ${untrust.status} ${JSON.stringify(untrust.body?.data ?? untrust.body?.error).slice(0, 100)}`,
   );
   const retrust = await req(admin, 'PATCH', `/users/${authorId}/trust`, { trusted: true });
-  check('admin grants trust by hand', retrust.status === 200 && retrust.body?.data?.trusted === true);
+  check(
+    'admin grants trust by hand',
+    retrust.status === 200 && retrust.body?.data?.trusted === true,
+  );
 
   // Moderators write notes too, and theirs skip review.
   const modNote = await req(moderator, 'POST', '/notes', {
@@ -743,19 +858,37 @@ try {
     moderatorNotes.push(modNoteId);
     await req(moderator, 'POST', `/notes/${modNoteId}/queue`);
     await req(moderator, 'POST', '/queue/post-all');
-    const modStatus = await waitForStatus(moderator, modNoteId, ['PENDING_REVIEW', 'PUBLISHED', 'FAILED']);
+    const modStatus = await waitForStatus(moderator, modNoteId, [
+      'PENDING_REVIEW',
+      'PUBLISHED',
+      'FAILED',
+    ]);
     check('moderator notes go live without review', modStatus === 'PUBLISHED', modStatus);
   }
 
   // Announce: one event on the public channel for notes that went live.
   const publicStream = openSse(author, '/events/public');
   const publicReady = await publicStream.waitFor((e) => e.event === 'ready');
-  check('public SSE stream opens for a signed in writer', Boolean(publicReady), `status ${publicStream.status}`);
-  const anonPublic = await fetch(`${BASE}/events/public`, { headers: { accept: 'text/event-stream' } });
-  check('public SSE stream needs a session', anonPublic.status === 401, `status ${anonPublic.status}`);
+  check(
+    'public SSE stream opens for a signed in writer',
+    Boolean(publicReady),
+    `status ${publicStream.status}`,
+  );
+  const anonPublic = await fetch(`${BASE}/events/public`, {
+    headers: { accept: 'text/event-stream' },
+  });
+  check(
+    'public SSE stream needs a session',
+    anonPublic.status === 401,
+    `status ${anonPublic.status}`,
+  );
   await anonPublic.body?.cancel();
   const modAnnounce = await req(moderator, 'POST', '/moderation/announce-now');
-  check('moderator cannot force an announcement', modAnnounce.status === 403, `status ${modAnnounce.status}`);
+  check(
+    'moderator cannot force an announcement',
+    modAnnounce.status === 403,
+    `status ${modAnnounce.status}`,
+  );
   const announced = await req(admin, 'POST', '/moderation/announce-now');
   const announcedEvent = await publicStream.waitFor((e) => e.event === 'notes.announced');
   check(
@@ -764,11 +897,16 @@ try {
       announcedEvent?.data?.type === 'notes.announced' &&
       announcedEvent?.data?.count >= 1 &&
       announcedEvent?.data?.notes?.length <= 5 &&
-      (announcedEvent?.data?.count > 5 || announcedEvent?.data?.notes?.some((n) => n.id === autoId || n.id === modNoteId)),
+      (announcedEvent?.data?.count > 5 ||
+        announcedEvent?.data?.notes?.some((n) => n.id === autoId || n.id === modNoteId)),
     JSON.stringify(announcedEvent?.data ?? announced.body).slice(0, 160),
   );
   const again = await req(admin, 'POST', '/moderation/announce-now');
-  check('a note is announced only once', again.body?.data?.announced === null, JSON.stringify(again.body?.data));
+  check(
+    'a note is announced only once',
+    again.body?.data?.announced === null,
+    JSON.stringify(again.body?.data),
+  );
   const recent = await req(author, 'GET', '/events/public/recent?limit=5');
   check(
     'recent announcements are listed for the bell',
@@ -786,13 +924,498 @@ try {
     hideAnnounced.status === 200 &&
       recentAfterHide.status === 200 &&
       !(recentAfterHide.body?.data ?? []).some((e) => e.notes?.some((n) => n.id === autoId)) &&
-      (recentAfterHide.body?.data ?? []).every((e) => e.notes?.length >= 1 && e.count >= e.notes.length),
+      (recentAfterHide.body?.data ?? []).every(
+        (e) => e.notes?.length >= 1 && e.count >= e.notes.length,
+      ),
     `hide ${hideAnnounced.status} listed before ${listedBefore}`,
   );
   await req(moderator, 'POST', `/moderation/notes/${autoId}/unhide`);
   // Hiding reset the writer's trust; put it back for the checks below.
   await req(admin, 'PATCH', `/users/${authorId}/trust`, { trusted: true });
   publicStream.close();
+
+  // ---------------------------------------------------------------------------
+  // Edit locks, review claims, duplicate, dashboard overview and bans. A second
+  // throwaway writer keeps the main writer's trust history untouched.
+  // ---------------------------------------------------------------------------
+  const writerEmail = `smoke+lock${stamp}@emni.dev`;
+  await req(writer2, 'GET', '/auth/csrf');
+  const writerReg = await req(writer2, 'POST', '/auth/register', {
+    email: writerEmail,
+    password: AUTHOR_PASSWORD,
+    name: 'Smoke Writer Two',
+  });
+  writer2Id = writerReg.body?.data?.id;
+  check(
+    'second writer registers with no ban',
+    writerReg.status === 201 &&
+      writerReg.body?.data?.bannedAt === null &&
+      writerReg.body?.data?.bannedBy === null,
+    `status ${writerReg.status}`,
+  );
+
+  const lockNote = await req(writer2, 'POST', '/notes', {
+    title: `Lock smoke ${stamp}`,
+    content: '<p>Waiting for a moderator.</p>',
+    category: 'DAILY',
+  });
+  const lockId = lockNote.body?.data?.id;
+  check(
+    'a new draft is editable',
+    lockNote.body?.data?.editable === true && lockNote.body?.data?.lockReason === null,
+    JSON.stringify({
+      editable: lockNote.body?.data?.editable,
+      lockReason: lockNote.body?.data?.lockReason,
+    }),
+  );
+  await req(writer2, 'POST', `/notes/${lockId}/queue`);
+  const queuedView = await req(writer2, 'GET', `/notes/${lockId}`);
+  check(
+    'a waiting note is locked as QUEUED',
+    queuedView.body?.data?.lockReason === 'QUEUED',
+    queuedView.body?.data?.lockReason,
+  );
+  await req(writer2, 'POST', '/queue/post-all');
+  const lockStatus = await waitForStatus(writer2, lockId, [
+    'PENDING_REVIEW',
+    'PUBLISHED',
+    'FAILED',
+  ]);
+  check('lock fixture waits for review', lockStatus === 'PENDING_REVIEW', lockStatus);
+
+  const pendingEdit = await req(writer2, 'PATCH', `/notes/${lockId}`, {
+    title: `Lock smoke edited ${stamp}`,
+  });
+  check(
+    'a pending note can be edited before review starts and stays pending',
+    pendingEdit.status === 200 &&
+      pendingEdit.body?.data?.status === 'PENDING_REVIEW' &&
+      pendingEdit.body?.data?.title === `Lock smoke edited ${stamp}` &&
+      pendingEdit.body?.data?.editable === true,
+    `status ${pendingEdit.status} ${pendingEdit.body?.data?.status}`,
+  );
+
+  const writerStream = openSse(writer2, '/events/stream');
+  await writerStream.waitFor((e) => e.event === 'snapshot');
+  const claim = await req(moderator, 'POST', `/moderation/notes/${lockId}/claim`);
+  check(
+    'moderator claims a pending note',
+    claim.status === 200 &&
+      typeof claim.body?.data?.reviewStartedAt === 'string' &&
+      Date.parse(claim.body?.data?.expiresAt) > Date.parse(claim.body?.data?.reviewStartedAt),
+    `status ${claim.status} ${JSON.stringify(claim.body?.data ?? claim.body?.error).slice(0, 120)}`,
+  );
+  const claimEvent = await writerStream.waitFor(
+    (e) => e.event === 'note.review_claim' && e.data?.noteId === lockId && e.data?.reviewStartedAt,
+  );
+  check(
+    'writer hears note.review_claim on SSE',
+    Boolean(claimEvent),
+    claimEvent ? 'seen' : 'missing',
+  );
+  const claimedView = await req(writer2, 'GET', `/notes/${lockId}`);
+  check(
+    'claimed note reads as IN_REVIEW for its writer',
+    claimedView.body?.data?.editable === false &&
+      claimedView.body?.data?.lockReason === 'IN_REVIEW' &&
+      typeof claimedView.body?.data?.reviewStartedAt === 'string',
+    JSON.stringify({
+      l: claimedView.body?.data?.lockReason,
+      r: claimedView.body?.data?.reviewStartedAt,
+    }),
+  );
+  const pendingList = await req(moderator, 'GET', '/moderation/pending?page=1&perPage=100');
+  check(
+    'moderation pending list carries reviewStartedAt',
+    pendingList.body?.data?.some((n) => n.id === lockId && typeof n.reviewStartedAt === 'string'),
+    `total ${pendingList.body?.pageInfo?.total}`,
+  );
+  const inReviewEdit = await req(writer2, 'PATCH', `/notes/${lockId}`, {
+    title: `Lock smoke blocked ${stamp}`,
+  });
+  check(
+    'edit during review is refused with NOTE_IN_REVIEW',
+    inReviewEdit.status === 409 && inReviewEdit.body?.error?.code === 'NOTE_IN_REVIEW',
+    `status ${inReviewEdit.status} ${inReviewEdit.body?.error?.code}`,
+  );
+  const release = await req(moderator, 'DELETE', `/moderation/notes/${lockId}/claim`);
+  check('moderator releases the claim', release.status === 204, `status ${release.status}`);
+  const releaseEvent = await writerStream.waitFor(
+    (e) =>
+      e.event === 'note.review_claim' &&
+      e.data?.noteId === lockId &&
+      e.data?.reviewStartedAt === null,
+  );
+  check(
+    'writer hears the claim release on SSE',
+    Boolean(releaseEvent),
+    releaseEvent ? 'seen' : 'missing',
+  );
+  const releaseAgain = await req(moderator, 'DELETE', `/moderation/notes/${lockId}/claim`);
+  check(
+    'releasing with no claim is a quiet 204',
+    releaseAgain.status === 204,
+    `status ${releaseAgain.status}`,
+  );
+  const afterRelease = await req(writer2, 'PATCH', `/notes/${lockId}`, {
+    title: `Lock smoke again ${stamp}`,
+  });
+  check(
+    'edit works again after release',
+    afterRelease.status === 200,
+    `status ${afterRelease.status}`,
+  );
+
+  const draftForClaim = await req(writer2, 'POST', '/notes', {
+    title: `Draft claim smoke ${stamp}`,
+    content: '<p>Not sent.</p>',
+    category: 'DAILY',
+  });
+  const draftClaim = await req(
+    moderator,
+    'POST',
+    `/moderation/notes/${draftForClaim.body?.data?.id}/claim`,
+  );
+  check(
+    'only pending notes can be claimed',
+    draftClaim.status === 409 && draftClaim.body?.error?.code === 'INVALID_TRANSITION',
+    `status ${draftClaim.status} ${draftClaim.body?.error?.code}`,
+  );
+  const writerClaim = await req(writer2, 'POST', `/moderation/notes/${lockId}/claim`);
+  check('writers cannot claim', writerClaim.status === 403, `status ${writerClaim.status}`);
+
+  await req(moderator, 'POST', `/moderation/notes/${lockId}/claim`);
+  const approvedLock = await req(moderator, 'POST', `/notes/${lockId}/review`, {
+    decision: 'APPROVED',
+  });
+  check(
+    'claimed note can be approved',
+    approvedLock.status === 201,
+    `status ${approvedLock.status}`,
+  );
+  const approvedView = await req(writer2, 'GET', `/notes/${lockId}`);
+  check(
+    'a decision clears the claim and locks the note as PUBLISHED',
+    approvedView.body?.data?.lockReason === 'PUBLISHED' &&
+      approvedView.body?.data?.reviewStartedAt === null,
+    JSON.stringify({
+      l: approvedView.body?.data?.lockReason,
+      r: approvedView.body?.data?.reviewStartedAt,
+    }),
+  );
+  const lockedEdit = await req(writer2, 'PATCH', `/notes/${lockId}`, {
+    title: `Lock smoke late ${stamp}`,
+  });
+  check(
+    'edit after approval is refused with NOTE_LOCKED',
+    lockedEdit.status === 409 && lockedEdit.body?.error?.code === 'NOTE_LOCKED',
+    `status ${lockedEdit.status} ${lockedEdit.body?.error?.code}`,
+  );
+
+  const duplicate = await req(writer2, 'POST', `/notes/${lockId}/duplicate`);
+  const duplicateId = duplicate.body?.data?.id;
+  check(
+    'duplicate makes a fresh editable DRAFT',
+    duplicate.status === 201 &&
+      duplicate.body?.notice?.code === 'NOTE_DUPLICATED' &&
+      duplicate.body?.data?.status === 'DRAFT' &&
+      duplicateId !== lockId &&
+      duplicate.body?.data?.title === `Lock smoke again ${stamp}` &&
+      duplicate.body?.data?.attachmentCount === 0 &&
+      duplicate.body?.data?.editable === true,
+    `status ${duplicate.status} ${duplicate.body?.data?.status}`,
+  );
+  const strangerDuplicate = await req(author, 'POST', `/notes/${lockId}/duplicate`);
+  check(
+    'only the owner can duplicate',
+    strangerDuplicate.status === 403,
+    `status ${strangerDuplicate.status}`,
+  );
+  // Direct Post from the composer: no waiting room step, straight to the worker.
+  const direct = await req(writer2, 'POST', '/notes', {
+    title: `Direct post ${stamp}`,
+    content: '<p>Posted straight from the editor.</p>',
+    category: 'DAILY',
+  });
+  const directId = direct.body?.data?.id;
+  const strangerPost = await req(author, 'POST', `/notes/${directId}/post`);
+  check(
+    'only the owner can post a note',
+    strangerPost.status === 403,
+    `status ${strangerPost.status}`,
+  );
+  const posted = await req(writer2, 'POST', `/notes/${directId}/post`);
+  check(
+    'post sends a draft straight out',
+    posted.status === 202 && posted.body?.notice?.code === 'NOTE_POSTED',
+    `status ${posted.status} ${posted.body?.notice?.code}`,
+  );
+  const directStatus = await waitForStatus(writer2, directId, [
+    'PENDING_REVIEW',
+    'PUBLISHED',
+    'FAILED',
+  ]);
+  check(
+    'a posted note reaches review or goes live',
+    ['PENDING_REVIEW', 'PUBLISHED'].includes(directStatus),
+    `status ${directStatus}`,
+  );
+  const postedAgain = await req(writer2, 'POST', `/notes/${directId}/post`);
+  check(
+    'a posted note cannot be posted twice',
+    postedAgain.status === 409 || postedAgain.status === 400,
+    `status ${postedAgain.status}`,
+  );
+  await req(writer2, 'DELETE', `/notes/${directId}`);
+
+  const lockedDelete = await req(writer2, 'DELETE', `/notes/${lockId}`);
+  check(
+    'a locked note can still be deleted',
+    lockedDelete.status === 204,
+    `status ${lockedDelete.status}`,
+  );
+
+  // Dashboard overview: sections follow the role.
+  const authorDash = await req(writer2, 'GET', '/dashboard/overview');
+  const wd = authorDash.body?.data;
+  check(
+    'author dashboard has writing only',
+    authorDash.status === 200 &&
+      wd?.role === 'AUTHOR' &&
+      wd?.writing &&
+      wd.moderation === null &&
+      wd.platform === null &&
+      wd.writing.activity.created.length === 14 &&
+      wd.writing.activity.published.length === 14 &&
+      wd.writing.activity.created.at(-1).count >= 2 &&
+      wd.writing.notes.total >= 2 &&
+      Array.isArray(wd.writing.recent) &&
+      wd.writing.recent.length <= 5 &&
+      Array.isArray(wd.writing.top) &&
+      typeof wd.writing.trust.threshold === 'number',
+    `status ${authorDash.status} ${JSON.stringify(wd?.writing?.notes ?? authorDash.body?.error).slice(0, 120)}`,
+  );
+  const modDash = await req(moderator, 'GET', '/dashboard/overview');
+  const md = modDash.body?.data;
+  check(
+    'moderator dashboard has writing and moderation, no platform',
+    modDash.status === 200 &&
+      md?.role === 'MODERATOR' &&
+      md.writing &&
+      md.moderation &&
+      md.platform === null &&
+      typeof md.moderation.pendingReview === 'number' &&
+      typeof md.moderation.inReview === 'number' &&
+      md.moderation.activity.length === 14 &&
+      md.moderation.reviewedToday >= 1,
+    `status ${modDash.status} ${JSON.stringify(md?.moderation ?? modDash.body?.error).slice(0, 160)}`,
+  );
+  const adminDash = await req(admin, 'GET', '/dashboard/overview');
+  const ad = adminDash.body?.data;
+  check(
+    'admin dashboard has every section and a healthy system',
+    adminDash.status === 200 &&
+      ad?.role === 'ADMIN' &&
+      ad.writing &&
+      ad.moderation &&
+      ad.platform &&
+      ad.platform.users.total >= 4 &&
+      ad.platform.users.byRole.ADMIN >= 1 &&
+      typeof ad.platform.notes.byCategory.DAILY === 'number' &&
+      ad.platform.signups.length === 14 &&
+      ad.platform.system.database === 'up' &&
+      ad.platform.system.redis === 'up' &&
+      typeof ad.platform.system.queue.completed === 'number' &&
+      typeof ad.platform.system.schedulerEnabled === 'boolean',
+    `status ${adminDash.status} ${JSON.stringify(ad?.platform?.system ?? adminDash.body?.error).slice(0, 160)}`,
+  );
+  const anonDash = await req(jar(), 'GET', '/dashboard/overview');
+  check('dashboard needs a session', anonDash.status === 401, `status ${anonDash.status}`);
+
+  // Bans: a banned account reads but cannot write.
+  const waitingDraft = await req(writer2, 'POST', '/notes', {
+    title: `Ban queue smoke ${stamp}`,
+    content: '<p>Waits in the room.</p>',
+    category: 'DAILY',
+  });
+  const waitingId = waitingDraft.body?.data?.id;
+  await req(writer2, 'POST', `/notes/${waitingId}/queue`);
+  const banned = await req(moderator, 'POST', `/moderation/users/${writer2Id}/ban`, {
+    message: 'Smoke check, banned on purpose.',
+  });
+  check(
+    'moderator bans a writer with a message',
+    banned.status === 200 &&
+      banned.body?.notice?.code === 'USER_BANNED' &&
+      typeof banned.body?.data?.bannedAt === 'string' &&
+      banned.body?.data?.banReason === 'Smoke check, banned on purpose.' &&
+      banned.body?.data?.bannedBy?.name,
+    `status ${banned.status} ${JSON.stringify(banned.body?.data?.bannedBy ?? banned.body?.error).slice(0, 120)}`,
+  );
+  const statusEvent = await writerStream.waitFor(
+    (e) => e.event === 'account.status' && e.data?.bannedAt,
+  );
+  check(
+    'banned writer hears account.status on SSE',
+    Boolean(statusEvent),
+    statusEvent ? 'seen' : 'missing',
+  );
+  const dequeued = await req(writer2, 'GET', `/notes/${waitingId}`);
+  check(
+    'a ban moves waiting notes back to DRAFT',
+    dequeued.body?.data?.status === 'DRAFT',
+    dequeued.body?.data?.status,
+  );
+  check(
+    'a banned writer\u2019s notes read as BANNED',
+    dequeued.body?.data?.lockReason === 'BANNED' && dequeued.body?.data?.editable === false,
+    dequeued.body?.data?.lockReason,
+  );
+  const bannedFeed = await req(writer2, 'GET', '/notes/public?limit=3');
+  check(
+    'banned account still reads the public feed',
+    bannedFeed.status === 200,
+    `status ${bannedFeed.status}`,
+  );
+  const bannedMe = await req(writer2, 'GET', '/auth/me');
+  check(
+    'banned account reads its own ban on /auth/me',
+    bannedMe.status === 200 &&
+      typeof bannedMe.body?.data?.bannedAt === 'string' &&
+      bannedMe.body?.data?.bannedBy?.name,
+    `status ${bannedMe.status}`,
+  );
+  const refused = async (label, method, path, body) => {
+    const r = await req(writer2, method, path, body);
+    check(
+      label,
+      r.status === 403 && r.body?.error?.code === 'USER_BANNED',
+      `status ${r.status} ${r.body?.error?.code}`,
+    );
+  };
+  await refused('banned account cannot create notes', 'POST', '/notes', {
+    title: `Banned smoke ${stamp}`,
+    content: '<p>No.</p>',
+    category: 'DAILY',
+  });
+  await refused('banned account cannot comment', 'POST', `/notes/${noteId}/comments`, {
+    body: 'Banned comment.',
+  });
+  await refused('banned account cannot like', 'POST', `/notes/${noteId}/likes`);
+  await refused('banned account cannot share', 'POST', `/notes/${noteId}/shares`, {
+    channel: 'LINK',
+  });
+  await refused('banned account cannot edit', 'PATCH', `/notes/${waitingId}`, {
+    title: `Banned edit ${stamp}`,
+  });
+  await refused('banned account cannot duplicate', 'POST', `/notes/${waitingId}/duplicate`);
+  await refused('banned account cannot queue', 'POST', `/notes/${waitingId}/queue`);
+  await refused('banned account cannot post', 'POST', `/notes/${waitingId}/post`);
+  const bannedProfile = await req(writer2, 'PATCH', '/auth/me', { bio: 'Still here.' });
+  check(
+    'banned account can still edit its profile',
+    bannedProfile.status === 200,
+    `status ${bannedProfile.status}`,
+  );
+
+  const banAgain = await req(moderator, 'POST', `/moderation/users/${writer2Id}/ban`, {});
+  check(
+    'banning again only updates the message',
+    banAgain.status === 200 &&
+      banAgain.body?.data?.banReason === '' &&
+      banAgain.body?.data?.bannedAt === banned.body?.data?.bannedAt,
+    `status ${banAgain.status}`,
+  );
+  const modBannedList = await req(
+    moderator,
+    'GET',
+    `/moderation/users?banned=true&q=${encodeURIComponent(writerEmail)}`,
+  );
+  check(
+    'moderation users list filters banned accounts',
+    modBannedList.status === 200 &&
+      modBannedList.body?.pageInfo?.total === 1 &&
+      modBannedList.body?.data?.[0]?.id === writer2Id,
+    `status ${modBannedList.status} total ${modBannedList.body?.pageInfo?.total}`,
+  );
+  const adminBannedList = await req(
+    admin,
+    'GET',
+    `/users?banned=true&sort=bannedAt.desc&q=${encodeURIComponent(writerEmail)}`,
+  );
+  check(
+    'admin users list filters banned accounts',
+    adminBannedList.status === 200 && adminBannedList.body?.pageInfo?.total === 1,
+    `status ${adminBannedList.status}`,
+  );
+  const banAdmin = await req(
+    moderator,
+    'POST',
+    `/moderation/users/${adminLogin.body?.data?.id}/ban`,
+    {},
+  );
+  check(
+    'moderator banning an admin gets BAN_NOT_ALLOWED',
+    banAdmin.status === 403 && banAdmin.body?.error?.code === 'BAN_NOT_ALLOWED',
+    `status ${banAdmin.status} ${banAdmin.body?.error?.code}`,
+  );
+  const banSelf = await req(
+    moderator,
+    'POST',
+    `/moderation/users/${moderatorLogin.body?.data?.id}/ban`,
+    {},
+  );
+  check(
+    'nobody bans their own account',
+    banSelf.status === 403 && banSelf.body?.error?.code === 'BAN_NOT_ALLOWED',
+    `status ${banSelf.status} ${banSelf.body?.error?.code}`,
+  );
+  const authorBans = await req(author, 'POST', `/moderation/users/${writer2Id}/ban`, {});
+  check('writers cannot ban', authorBans.status === 403, `status ${authorBans.status}`);
+
+  const unban = await req(moderator, 'POST', `/moderation/users/${writer2Id}/unban`);
+  check(
+    'moderator lifts the ban',
+    unban.status === 200 &&
+      unban.body?.notice?.code === 'USER_UNBANNED' &&
+      unban.body?.data?.bannedAt === null,
+    `status ${unban.status}`,
+  );
+  const liftedEvent = await writerStream.waitFor(
+    (e) => e.event === 'account.status' && e.data?.bannedAt === null,
+  );
+  check(
+    'writer hears the ban lifted on SSE',
+    Boolean(liftedEvent),
+    liftedEvent ? 'seen' : 'missing',
+  );
+  writerStream.close();
+  const afterUnban = await req(writer2, 'POST', '/notes', {
+    title: `Unbanned smoke ${stamp}`,
+    content: '<p>Back.</p>',
+    category: 'DAILY',
+  });
+  check('unban restores writing', afterUnban.status === 201, `status ${afterUnban.status}`);
+  const likeAfterUnban = await req(writer2, 'POST', `/notes/${noteId}/likes`);
+  check('unban restores likes', likeAfterUnban.status === 201, `status ${likeAfterUnban.status}`);
+
+  // Viewers get a dashboard without a writing section.
+  const viewer = jar();
+  const viewerLogin = await req(viewer, 'POST', '/auth/login', {
+    email: VIEWER_EMAIL,
+    password: VIEWER_PASSWORD,
+  });
+  if (viewerLogin.status === 201) {
+    const viewerDash = await req(viewer, 'GET', '/dashboard/overview');
+    check(
+      'viewer dashboard has no sections',
+      viewerDash.status === 200 &&
+        viewerDash.body?.data?.writing === null &&
+        viewerDash.body?.data?.moderation === null &&
+        viewerDash.body?.data?.platform === null,
+      `status ${viewerDash.status}`,
+    );
+  }
 
   // Page based admin lists.
   const page1 = await req(admin, 'GET', '/users?page=1&perPage=2&sort=email.asc');
@@ -825,7 +1448,11 @@ try {
       moderators.body?.data?.every((u) => u.role === 'MODERATOR'),
     `${moderators.body?.data?.length} moderators`,
   );
-  const trustedUsers = await req(admin, 'GET', `/users?trusted=true&q=${encodeURIComponent(authorEmail)}`);
+  const trustedUsers = await req(
+    admin,
+    'GET',
+    `/users?trusted=true&q=${encodeURIComponent(authorEmail)}`,
+  );
   check(
     'users list filters by trust',
     trustedUsers.body?.data?.length === 1 && trustedUsers.body?.pageInfo?.total === 1,
@@ -838,6 +1465,7 @@ try {
 } finally {
   try {
     for (const id of moderatorNotes) await req(moderator, 'DELETE', `/notes/${id}`);
+    if (writer2Id) await req(admin, 'DELETE', `/users/${writer2Id}`);
     if (authorId) {
       await req(admin, 'DELETE', `/users/${authorId}`);
     } else {
@@ -953,7 +1581,9 @@ function cloudinarySign(params, secret) {
     .sort()
     .map((key) => `${key}=${params[key]}`)
     .join('&');
-  return createHash('sha1').update(toSign + secret).digest('hex');
+  return createHash('sha1')
+    .update(toSign + secret)
+    .digest('hex');
 }
 
 function tinyPng() {
@@ -984,17 +1614,24 @@ async function destroyAsset(env, publicId) {
     api_key: env.CLOUDINARY_API_KEY,
     signature: cloudinarySign(params, env.CLOUDINARY_API_SECRET),
   });
-  const res = await fetch(`https://api.cloudinary.com/v1_1/${env.CLOUDINARY_CLOUD_NAME}/image/destroy`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body,
-  });
+  const res = await fetch(
+    `https://api.cloudinary.com/v1_1/${env.CLOUDINARY_CLOUD_NAME}/image/destroy`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body,
+    },
+  );
   return res.status;
 }
 
 async function smokeAttachments() {
   const viewerSign = await req(jar(), 'POST', '/media/sign');
-  check('anonymous cannot sign uploads', viewerSign.status === 401 || viewerSign.status === 403, `status ${viewerSign.status}`);
+  check(
+    'anonymous cannot sign uploads',
+    viewerSign.status === 401 || viewerSign.status === 403,
+    `status ${viewerSign.status}`,
+  );
   const signed = await req(author, 'POST', '/media/sign');
   if (signed.status === 503) {
     check(
@@ -1030,11 +1667,26 @@ async function smokeAttachments() {
     missing.status === 409 && missing.body?.error?.code === 'ATTACHMENT_UPLOAD_INCOMPLETE',
     `status ${missing.status} ${missing.body?.error?.code}`,
   );
-  const outside = await req(author, 'POST', `/notes/${goodId}/attachments`, { publicId: 'elsewhere/x' });
-  check('uploads outside emni/tmp are rejected', outside.status === 400, `status ${outside.status}`);
-  for (const publicId of [`emni/tmp/../notes/${goodId}/x`, 'emni/tmp/./x', 'emni/tmp//x', 'emni/tmp/%2e%2e/x/..']) {
+  const outside = await req(author, 'POST', `/notes/${goodId}/attachments`, {
+    publicId: 'elsewhere/x',
+  });
+  check(
+    'uploads outside emni/tmp are rejected',
+    outside.status === 400,
+    `status ${outside.status}`,
+  );
+  for (const publicId of [
+    `emni/tmp/../notes/${goodId}/x`,
+    'emni/tmp/./x',
+    'emni/tmp//x',
+    'emni/tmp/%2e%2e/x/..',
+  ]) {
     const traversal = await req(author, 'POST', `/notes/${goodId}/attachments`, { publicId });
-    check(`dot segment public id is rejected (${publicId})`, traversal.status === 400, `status ${traversal.status}`);
+    check(
+      `dot segment public id is rejected (${publicId})`,
+      traversal.status === 400,
+      `status ${traversal.status}`,
+    );
   }
 
   const upload = await uploadTiny(signed.body.data, 'sunrise.png');
@@ -1080,7 +1732,11 @@ async function smokeAttachments() {
     publicId: badUpload.body?.public_id,
     originalName: 'holiday.png',
   });
-  check('second attachment registered', badRegistered.status === 201, `status ${badRegistered.status}`);
+  check(
+    'second attachment registered',
+    badRegistered.status === 201,
+    `status ${badRegistered.status}`,
+  );
   if (env) {
     const destroyed = await destroyAsset(env, badUpload.body?.public_id);
     check('test removes the image behind the API’s back', destroyed === 200, `status ${destroyed}`);
@@ -1091,7 +1747,12 @@ async function smokeAttachments() {
   await req(author, 'POST', `/notes/${goodId}/queue`);
   await req(author, 'POST', `/notes/${badId}/queue`);
   await req(author, 'POST', '/queue/post-all');
-  const goodStatus = await waitForStatus(author, goodId, ['PENDING_REVIEW', 'PUBLISHED', 'FAILED'], 30_000);
+  const goodStatus = await waitForStatus(
+    author,
+    goodId,
+    ['PENDING_REVIEW', 'PUBLISHED', 'FAILED'],
+    30_000,
+  );
   const goodNote = await req(author, 'GET', `/notes/${goodId}`);
   const moved = goodNote.body?.data?.attachments?.[0];
   check(
@@ -1102,6 +1763,17 @@ async function smokeAttachments() {
       goodNote.body?.data?.attachmentCount === 1,
     `${goodStatus} ${moved?.publicId}`,
   );
+  const moderatorNote = await req(moderator, 'GET', `/notes/${goodId}`);
+  const reviewedImage = moderatorNote.body?.data?.attachments?.[0];
+  check(
+    'moderator reads the posted image while the note waits for review',
+    moderatorNote.status === 200 &&
+      goodStatus === 'PENDING_REVIEW' &&
+      reviewedImage?.id === moved?.id &&
+      reviewedImage?.url === moved?.url &&
+      reviewedImage?.status === 'VERIFIED',
+    `status ${moderatorNote.status} ${reviewedImage?.status} ${reviewedImage?.url}`,
+  );
   const lateSwap = await req(author, 'DELETE', `/notes/${goodId}/attachments/${moved?.id}`);
   check(
     'writer cannot remove images once the note left the editor',
@@ -1109,8 +1781,16 @@ async function smokeAttachments() {
     `status ${lateSwap.status} ${lateSwap.body?.error?.code}`,
   );
   if (env) {
-    const badStatus = await waitForStatus(author, badId, ['PENDING_REVIEW', 'PUBLISHED', 'FAILED'], 30_000);
-    const failed = await stream.waitFor((e) => e.event === 'note.failed' && e.data?.noteId === badId, 5000);
+    const badStatus = await waitForStatus(
+      author,
+      badId,
+      ['PENDING_REVIEW', 'PUBLISHED', 'FAILED'],
+      30_000,
+    );
+    const failed = await stream.waitFor(
+      (e) => e.event === 'note.failed' && e.data?.noteId === badId,
+      5000,
+    );
     check(
       'missing image fails the note with its name and code on SSE',
       badStatus === 'FAILED' &&
@@ -1130,7 +1810,11 @@ async function smokeAttachments() {
         badJobs.body?.data?.[0]?.attempts === 1,
       JSON.stringify(badJobs.body?.data?.[0] ?? null).slice(0, 200),
     );
-    const removedBad = await req(author, 'DELETE', `/notes/${badId}/attachments/${badRegistered.body?.data?.id}`);
+    const removedBad = await req(
+      author,
+      'DELETE',
+      `/notes/${badId}/attachments/${badRegistered.body?.data?.id}`,
+    );
     check('broken image can be removed', removedBad.status === 204, `status ${removedBad.status}`);
   }
   stream.close();
@@ -1141,5 +1825,9 @@ async function smokeAttachments() {
     'DELETE',
     `/notes/${goodId}/attachments/${moved?.id ?? registered.body?.data?.id}`,
   );
-  check('moderator deletes the attachment (storage cleaned up)', removed.status === 204, `status ${removed.status}`);
+  check(
+    'moderator deletes the attachment (storage cleaned up)',
+    removed.status === 204,
+    `status ${removed.status}`,
+  );
 }

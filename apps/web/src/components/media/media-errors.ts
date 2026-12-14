@@ -1,4 +1,4 @@
-import { errors } from '@emni/shared';
+import { MAX_NOTE_IMAGES, errors } from '@emni/shared';
 
 /**
  * Friendly, file aware failure lines for images and sending.
@@ -29,7 +29,7 @@ export type MediaErrorCode = (typeof MEDIA_ERROR_CODES)[number];
 /** Image rules, kept in step with spec item 9. */
 export const MEDIA_LIMITS = {
   maxBytes: 5 * 1024 * 1024,
-  maxFiles: 3,
+  maxFiles: MAX_NOTE_IMAGES,
   mimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'] as readonly string[],
   extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif'] as readonly string[],
 } as const;
@@ -60,7 +60,7 @@ const LINES: Record<MediaErrorCode, MediaLine> = {
   },
   ATTACHMENT_LIMIT_REACHED: {
     outcome: 'not added',
-    reason: 'A note can hold up to 3 images.',
+    reason: `A note can hold up to ${MAX_NOTE_IMAGES} images.`,
     hint: 'Remove one before adding another.',
     retryable: true,
   },

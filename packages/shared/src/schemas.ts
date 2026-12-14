@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { NOTE_CATEGORIES, NOTE_STATUSES, REVIEW_DECISIONS, USER_ROLES } from './enums';
-import { PAGINATION_DEFAULT_LIMIT, PAGINATION_MAX_LIMIT } from './constants';
+import { BAN_MESSAGE_MAX, PAGINATION_DEFAULT_LIMIT, PAGINATION_MAX_LIMIT } from './constants';
 import { COUNTRY_CODES } from './countries';
 import { pageQuerySchema } from './pagination';
 
@@ -83,6 +83,18 @@ export const hideNoteSchema = z
   .default({});
 
 export const updateRoleSchema = z.object({ role: z.enum(USER_ROLES) });
+
+/** `POST /moderation/users/:id/ban`. The message is optional; the banned person reads it. */
+export const banUserSchema = z
+  .object({
+    message: z
+      .string()
+      .trim()
+      .max(BAN_MESSAGE_MAX, `Keep the message under ${BAN_MESSAGE_MAX} characters`)
+      .optional()
+      .default(''),
+  })
+  .default({});
 
 export const noteTitleSchema = z
   .string()
@@ -199,6 +211,13 @@ const booleanQuery = z
 export const listUsersPageQuerySchema = pageQuerySchema.extend({
   role: z.enum(USER_ROLES).optional(),
   trusted: booleanQuery.optional(),
+  banned: booleanQuery.optional(),
+});
+
+/** `GET /moderation/users` (moderators and admins). Sort fields: createdAt, name, email, role, bannedAt. */
+export const listModerationUsersQuerySchema = pageQuerySchema.extend({
+  role: z.enum(USER_ROLES).optional(),
+  banned: booleanQuery.optional(),
 });
 
 /** `GET /audit`. Sort field: createdAt. `q` searches action and message. */
@@ -272,3 +291,5 @@ export type MoveQueueItemInput = z.infer<typeof moveQueueItemSchema>;
 export type RegisterAttachmentInput = z.infer<typeof registerAttachmentSchema>;
 export type ListMyNotesQuery = z.infer<typeof listMyNotesQuerySchema>;
 export type ListQueueQuery = z.infer<typeof listQueueQuerySchema>;
+export type BanUserInput = z.infer<typeof banUserSchema>;
+export type ListModerationUsersQuery = z.infer<typeof listModerationUsersQuerySchema>;

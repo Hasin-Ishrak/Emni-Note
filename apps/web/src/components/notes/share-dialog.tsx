@@ -6,6 +6,10 @@ import { Check, Copy, Link2, Linkedin, MessageCircle, Share2, Twitter } from 'lu
 import { toast } from 'sonner';
 import type { ShareChannel } from '@emni/shared';
 import { errorMessage, recordShare } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
+import { READ_ONLY_COPY } from '@/lib/labels';
+import { WhyDisabled } from '@/components/account/why-disabled';
+import { CountUp } from '@/components/motion/count-up';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -22,6 +26,7 @@ interface ShareDialogProps {
 }
 
 export function ShareDialog({ noteId, title, initialCount }: ShareDialogProps) {
+  const { isBanned } = useAuth();
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [sharedDelta, setSharedDelta] = useState(0);
@@ -129,20 +134,25 @@ export function ShareDialog({ noteId, title, initialCount }: ShareDialogProps) {
 
   return (
     <div className="flex items-center gap-2">
-      <Button
-        variant="outline"
-        onClick={() => setOpen(true)}
-        className="gap-2"
-        aria-label="Share this note"
-      >
-        <Share2 className="size-4" aria-hidden="true" />
-        <span className="tabular">{initialCount + sharedDelta}</span>
-        <span className="text-xs font-normal text-muted-foreground">
-          {initialCount + sharedDelta === 1 ? 'share' : 'shares'}
-        </span>
-      </Button>
+      <WhyDisabled reason={isBanned ? READ_ONLY_COPY.share : null}>
+        <Button
+          variant="outline"
+          onClick={() => setOpen(true)}
+          disabled={isBanned}
+          className="gap-2"
+          aria-label="Share this note"
+        >
+          <Share2 className="size-4" aria-hidden="true" />
+          <span className="tabular">
+            <CountUp value={initialCount + sharedDelta} />
+          </span>
+          <span className="text-xs font-normal text-muted-foreground">
+            {initialCount + sharedDelta === 1 ? 'share' : 'shares'}
+          </span>
+        </Button>
+      </WhyDisabled>
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open && !isBanned} onOpenChange={setOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Pass it on</DialogTitle>

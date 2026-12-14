@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
+import { AnimatePresence, motion, useAnimationControls } from 'framer-motion';
 import { Bell, CheckCheck, Feather } from 'lucide-react';
 import { getRecentAnnouncements } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
@@ -15,9 +16,12 @@ import {
   usePublicEvents,
   type Announcement,
 } from '@/lib/public-events';
+import { bellRing, fadeRise, popIn, staggerContainer } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { CountUp } from '@/components/motion/count-up';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
 export const announcementKeys = {
   recent: ['announcements', 'recent'] as const,
@@ -34,7 +38,7 @@ function AnnouncementItem({
 }) {
   const more = Math.max(0, item.count - item.notes.length);
   return (
-    <li className="relative px-4 py-3">
+    <motion.li variants={fadeRise} className="relative px-4 py-3">
       <div className="flex items-baseline justify-between gap-3">
         <p className="flex items-center gap-2 text-sm font-medium">
           <span
@@ -78,7 +82,7 @@ function AnnouncementItem({
           </li>
         )}
       </ul>
-    </li>
+    </motion.li>
   );
 }
 
@@ -105,6 +109,19 @@ export function NotificationBell({ className }: { className?: string }) {
     if (recent.data) mergeAnnouncements(recent.data);
   }, [recent.data]);
 
+  // Ring the bell and pop the badge when something new lands. The first
+  // count after loading is history, not news, so it stays still.
+  const bell = useAnimationControls();
+  const badge = useAnimationControls();
+  const previousUnread = useRef<number | null>(null);
+  useEffect(() => {
+    const previous = previousUnread.current;
+    previousUnread.current = unread;
+    if (previous === null || unread <= previous) return;
+    void bell.start(bellRing);
+    void badge.start({ scale: [1, 1.3, 1], transition: { duration: 0.32 } });
+  }, [unread, bell, badge]);
+
   if (!user) return null;
 
   const label =
@@ -114,20 +131,46 @@ export function NotificationBell({ className }: { className?: string }) {
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label={label} className={cn('relative', className)}>
-          <Bell className="size-[1.1rem]" aria-hidden="true" />
-          {unread > 0 && (
-            <span
-              aria-hidden="true"
-              className="absolute right-2.5 top-2.5 flex size-2.5 items-center justify-center"
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={label}
+              className={cn('relative', className)}
             >
-              <span className="absolute inline-flex size-full animate-ping rounded-full bg-brand/50 motion-reduce:animate-none" />
-              <span className="relative inline-flex size-2 rounded-full bg-brand ring-2 ring-background" />
-            </span>
-          )}
-        </Button>
-      </PopoverTrigger>
+              <motion.span animate={bell} className="origin-bell inline-flex">
+                <Bell className="size-[1.1rem]" aria-hidden="true" />
+              </motion.span>
+              <AnimatePresence>
+                {unread > 0 && (
+                  <motion.span
+                    key="badge"
+                    aria-hidden="true"
+                    variants={popIn}
+                    initial="hidden"
+                    animate="show"
+                    exit="exit"
+                    className="absolute right-1 top-1.5"
+                  >
+                    <motion.span
+                      animate={badge}
+                      className="relative flex h-[1.125rem] min-w-[1.125rem] items-center justify-center rounded-full bg-brand px-1 text-[0.625rem] font-semibold leading-none text-brand-foreground ring-2 ring-background"
+                    >
+                      <span className="absolute inset-0 rounded-full bg-brand/60 animate-dot-breathe motion-reduce:hidden" />
+                      <span className="relative">
+                        {unread > 9 ? '9+' : <CountUp value={unread} duration={0.4} />}
+                      </span>
+                    </motion.span>
+                  </motion.span>
+                )}
+              </AnimatePresence>
+            </Button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">Notifications</TooltipContent>
+      </Tooltip>
       <PopoverContent align="end" sideOffset={8} className="w-[min(22rem,92vw)] p-0">
         <div className="flex items-center justify-between gap-3 border-b border-border/70 px-4 py-3">
           <div className="min-w-0">
@@ -143,7 +186,7 @@ export function NotificationBell({ className }: { className?: string }) {
             size="sm"
             onClick={markAllRead}
             disabled={unread === 0}
-            className="shrink-0"
+            className="-mr-1 shrink-0"
           >
             <CheckCheck aria-hidden="true" />
             Mark all as read
@@ -161,7 +204,12 @@ export function NotificationBell({ className }: { className?: string }) {
             </p>
           </div>
         ) : (
-          <ul className="max-h-[min(26rem,70vh)] divide-y divide-border/60 overflow-y-auto overscroll-contain scroll-slim">
+          <motion.ul
+            variants={staggerContainer(0.04)}
+            initial="hidden"
+            animate="show"
+            className="max-h-[min(26rem,70vh)] divide-y divide-border/60 overflow-y-auto overscroll-contain scroll-slim"
+          >
             {items.map((item) => (
               <AnnouncementItem
                 key={item.id}
@@ -170,7 +218,7 @@ export function NotificationBell({ className }: { className?: string }) {
                 onNavigate={() => setOpen(false)}
               />
             ))}
-          </ul>
+          </motion.ul>
         )}
       </PopoverContent>
     </Popover>

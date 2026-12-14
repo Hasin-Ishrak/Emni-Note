@@ -30,6 +30,27 @@ export const NOTE_STATUSES = [
 ] as const;
 export type NoteStatus = (typeof NOTE_STATUSES)[number];
 
+/**
+ * Why the writer cannot change a note right now. `null` on a note means it is editable.
+ * - QUEUED: in the waiting room (take it out first)
+ * - PUBLISHING: being sent this moment
+ * - IN_REVIEW: a moderator has opened it for review
+ * - REVIEWED: a moderator already decided (declined notes stay as they are)
+ * - PUBLISHED: live; published notes are never edited
+ * - HIDDEN: a moderator took it out of view
+ * - BANNED: the writer's account can only read
+ */
+export const NOTE_LOCK_REASONS = [
+  'QUEUED',
+  'PUBLISHING',
+  'IN_REVIEW',
+  'REVIEWED',
+  'PUBLISHED',
+  'HIDDEN',
+  'BANNED',
+] as const;
+export type NoteLockReason = (typeof NOTE_LOCK_REASONS)[number];
+
 export const REVIEW_DECISIONS = ['APPROVED', 'DECLINED'] as const;
 export type ReviewDecision = (typeof REVIEW_DECISIONS)[number];
 
@@ -79,10 +100,16 @@ export const AUDIT_ACTIONS = [
   'queue.recovered',
   'queue.moved',
   'note.retried',
+  'note.posted',
   'attachment.added',
   'attachment.removed',
   'notes.announced',
   'audit.pruned',
+  'user.banned',
+  'user.unbanned',
+  'note.review_claimed',
+  'note.review_released',
+  'note.duplicated',
   'http.error',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

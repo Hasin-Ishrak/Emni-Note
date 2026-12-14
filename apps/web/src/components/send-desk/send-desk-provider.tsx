@@ -1,19 +1,12 @@
 'use client';
 
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useMemo,
-  useState,
-  type ReactNode,
-} from 'react';
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { NoteProgressEvent, QueueBatchDto } from '@emni/shared';
 import { errorHint, errorMessage, getQueueBatch, isAbortError, retryNote } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
-import { canWriteRole } from '@/lib/labels';
+import { READ_ONLY_COPY, canWriteRole } from '@/lib/labels';
 import { queueKeys } from '@/lib/query-keys';
 import {
   useAuthorEvents,
@@ -71,13 +64,19 @@ function quoted(title: string | null | undefined): string {
   return clean ? `“${clean}”` : 'Your note';
 }
 
-function toastForEvent(event: AuthorEventPayload, onRetry: (noteId: string) => void) {
+function toastForEvent(
+  event: AuthorEventPayload,
+  onRetry: (noteId: string) => void,
+  readOnly: boolean,
+) {
   if (event.name === 'note.failed') {
     const data = event.data;
     const fileName = data.attachment?.name ?? null;
     const parts = describeMediaErrorParts(data.errorCode ?? null, fileName);
-    const title = fileName ? `${quoted(data.title)} did not send. ${parts.title}` : `${quoted(data.title)} did not send.`;
-    const retryable = data.retryable !== false && parts.retryable;
+    const title = fileName
+      ? `${quoted(data.title)} did not send. ${parts.title}`
+      : `${quoted(data.title)} did not send.`;
+    const retryable = !readOnly && data.retryable !== false && parts.retryable;
     toast.error(title, {
       id: `note-failed-${data.noteId}`,
       description: `${parts.reason} ${parts.hint}`,
@@ -108,9 +107,12 @@ function toastForEvent(event: AuthorEventPayload, onRetry: (noteId: string) => v
  * providers; it renders nothing extra for readers or signed out visitors.
  */
 export function SendDeskProvider({ children }: { children: ReactNode }) {
-  const { user } = useAuth();
+  const { user, isBanned } = useAuth();
   const queryClient = useQueryClient();
   const active = Boolean(user && canWriteRole(user.role));
+  // Every signed in person listens: a reader can be banned too, and the ban
+  // and unban arrive on this stream. The send desk itself is for writers only.
+  const listening = Boolean(user);
 
   const [open, setOpen] = useState(false);
   // Read once on the client; the desk never renders on the server, so this cannot mismatch.
@@ -141,14 +143,23 @@ export function SendDeskProvider({ children }: { children: ReactNode }) {
   });
 
   const { mutate: mutateRetry } = retryMutation;
-  const retry = useCallback((noteId: string) => mutateRetry(noteId), [mutateRetry]);
-
-  const onEvent = useCallback(
-    (event: AuthorEventPayload) => toastForEvent(event, retry),
-    [retry],
+  const retry = useCallback(
+    (noteId: string) => {
+      if (isBanned) {
+        toast(READ_ONLY_COPY.write, { id: 'read-only-retry' });
+        return;
+      }
+      mutateRetry(noteId);
+    },
+    [mutateRetry, isBanned],
   );
 
-  const events = useAuthorEvents(active, { onEvent });
+  const onEvent = useCallback(
+    (event: AuthorEventPayload) => toastForEvent(event, retry, isBanned),
+    [retry, isBanned],
+  );
+
+  const events = useAuthorEvents(listening, { onEvent });
 
   const batchQuery = useQuery({
     queryKey: queueKeys.batch,
@@ -201,6 +212,7 @@ export function SendDeskProvider({ children }: { children: ReactNode }) {
           onOpenChange={setOpen}
           onRetry={retry}
           onDismiss={dismiss}
+          readOnly={isBanned}
         />
       )}
     </SendDeskContext.Provider>

@@ -46,6 +46,7 @@ export class AuthGuard implements CanActivate {
           role: users.role,
           timezone: users.timezone,
           passwordChangedAt: users.passwordChangedAt,
+          bannedAt: users.bannedAt,
         })
         .from(users)
         .where(eq(users.id, payload.sub))

@@ -1,6 +1,5 @@
 'use client';
 
-import { Loader2 } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -44,16 +43,15 @@ export function ConfirmDialog({
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         {children}
-        <DialogFooter>
+        <DialogFooter className={destructive ? 'sm:justify-between' : undefined}>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
             {cancelLabel}
           </Button>
           <Button
             variant={destructive ? 'destructive' : 'default'}
             onClick={onConfirm}
-            disabled={pending}
+            loading={pending}
           >
-            {pending && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
             {pending ? 'One moment…' : confirmLabel}
           </Button>
         </DialogFooter>

@@ -132,7 +132,12 @@ export class PublishProcessor extends WorkerHost {
       const final = failure.permanent || attempt >= JOB_ATTEMPTS;
       await this.markFailed(note, job, run, attempt, failure, final);
       if (final) await this.afterRun(note.authorId);
-      if (failure.permanent) throw new UnrecoverableError(failure.detail.slice(0, MAX_ERROR_LENGTH));
+      if (failure.permanent) {
+        // `code` lets the worker's "failed" log line name the error (common/redis/bullmq-logging).
+        throw Object.assign(new UnrecoverableError(failure.detail.slice(0, MAX_ERROR_LENGTH)), {
+          code: failure.code,
+        });
+      }
       throw error;
     }
   }

@@ -3,7 +3,7 @@
 import { Suspense, useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
-import { BookOpenText, ClipboardCheck } from 'lucide-react';
+import { BookOpenText, ClipboardCheck, Eye } from 'lucide-react';
 import { NOTE_CATEGORIES, type NoteSummaryDto } from '@emni/shared';
 import { getModerationPending } from '@/lib/api';
 import { formatDateTime, relativeTime } from '@/lib/format';
@@ -20,7 +20,8 @@ import {
 } from '@/components/data-table';
 import { PageHeader } from '@/components/page-header';
 import { QueryError } from '@/components/query-error';
-import { CategoryBadge } from '@/components/status-badge';
+import { RowReveal, TableTotal } from '@/components/moderation/table-motion';
+import { CategoryBadge, InReviewBadge } from '@/components/status-badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ReviewSheet } from '../_components/review-sheet';
@@ -35,11 +36,14 @@ const columns: ColumnDef<NoteSummaryDto, unknown>[] = [
     enableHiding: false,
     cell: ({ row }) => (
       <div className="min-w-0 space-y-0.5">
-        <DataTableTruncate
-          text={row.original.title}
-          maxWidth="26rem"
-          className="font-serif text-base font-medium"
-        />
+        <div className="flex min-w-0 items-center gap-2">
+          <DataTableTruncate
+            text={row.original.title}
+            maxWidth="22rem"
+            className="font-serif text-base font-medium"
+          />
+          {row.original.reviewStartedAt && <InReviewBadge className="shrink-0" />}
+        </div>
         <DataTableTruncate
           text={row.original.excerpt}
           maxWidth="26rem"
@@ -102,7 +106,10 @@ function PendingTable() {
     queryKey: ['moderation', 'pending', query],
     queryFn: ({ signal }) => getModerationPending(toApiParams(query), signal),
     placeholderData: keepPreviousData,
+    // Another moderator may open a note at any moment: keep the "Being reviewed" badges fresh.
+    refetchInterval: 30_000,
   });
+  const rows = list.data?.data ?? [];
 
   const columnsWithAction = useMemo<ColumnDef<NoteSummaryDto, unknown>[]>(
     () => [
@@ -113,9 +120,18 @@ function PendingTable() {
         enableHiding: false,
         header: () => <span className="sr-only">Actions</span>,
         cell: ({ row }) => (
-          <Button variant="outline" size="sm" onClick={() => setSelected(row.original)}>
-            <BookOpenText className="size-4" aria-hidden="true" />
-            Read
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setSelected(row.original)}
+            aria-label={`Read ${row.original.title}`}
+          >
+            {row.original.reviewStartedAt ? (
+              <Eye className="size-4" aria-hidden="true" />
+            ) : (
+              <BookOpenText className="size-4" aria-hidden="true" />
+            )}
+            {row.original.reviewStartedAt ? 'Read along' : 'Read'}
           </Button>
         ),
       },
@@ -126,7 +142,7 @@ function PendingTable() {
   const { table } = useDataTable({
     columns: columnsWithAction,
     defaultSorting: DEFAULT_SORTING,
-    data: list.data?.data ?? [],
+    data: rows,
     pageInfo: list.data?.pageInfo,
     enableRowSelection: false,
     getRowId: (row) => row.id,
@@ -139,25 +155,40 @@ function PendingTable() {
     return <DataTableSkeleton columnCount={6} filterCount={1} />;
   }
 
+  const inReview = rows.filter((row) => row.reviewStartedAt).length;
+
   return (
     <>
-      <DataTable
-        table={table}
-        isFetching={list.isFetching}
-        noun={['note', 'notes']}
-        onRowClick={setSelected}
-        empty={
-          <div className="mx-auto max-w-sm space-y-1">
-            <ClipboardCheck className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
-            <p className="font-serif text-lg font-medium">Nothing waiting for you.</p>
-            <p className="text-sm text-muted-foreground">
-              New notes from writers who are not trusted yet will arrive here.
-            </p>
-          </div>
-        }
-      >
-        <DataTableToolbar table={table} searchPlaceholder="Search titles…" />
-      </DataTable>
+      <RowReveal rowsKey={rows.map((row) => row.id).join()}>
+        <DataTable
+          table={table}
+          isFetching={list.isFetching}
+          noun={['note', 'notes']}
+          onRowClick={setSelected}
+          empty={
+            <div className="mx-auto max-w-sm space-y-1">
+              <ClipboardCheck className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
+              <p className="font-serif text-lg font-medium">Nothing waiting for you.</p>
+              <p className="text-sm text-muted-foreground">
+                New notes from writers who are not trusted yet will arrive here.
+              </p>
+            </div>
+          }
+        >
+          <DataTableToolbar table={table} searchPlaceholder="Search titles…">
+            <span className="flex items-center gap-3">
+              {inReview > 0 && (
+                <TableTotal
+                  total={inReview}
+                  noun={['being reviewed', 'being reviewed']}
+                  className="hidden sm:inline"
+                />
+              )}
+              <TableTotal total={list.data?.pageInfo.total} noun={['waiting', 'waiting']} />
+            </span>
+          </DataTableToolbar>
+        </DataTable>
+      </RowReveal>
       <ReviewSheet note={selected} onClose={() => setSelected(null)} />
     </>
   );

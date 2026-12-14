@@ -4,23 +4,18 @@ import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import type { Logger } from 'pino';
-import { QUEUE_NAME } from '@emni/shared';
 import { AppModule } from './app.module';
 import { LOGGER, PinoNestLogger, createLogger } from './common/logger';
 import { requestContextMiddleware } from './common/middleware/request-context.middleware';
 import { httpLoggingMiddleware } from './common/middleware/http-logging.middleware';
-
-function maskUrl(raw: string | undefined): string {
-  if (!raw) return 'unset';
-  try {
-    const url = new URL(raw);
-    return `${url.protocol}//${url.hostname}${url.port ? `:${url.port}` : ''}${url.pathname}`;
-  } catch {
-    return 'invalid';
-  }
-}
+import { installBullmqConnectionLogging } from './common/redis/bullmq-logging';
+import { markRedisShutdown } from './common/redis/redis-logging';
+import { RuntimeMonitor } from './modules/health/runtime-monitor.service';
 
 async function bootstrap(): Promise<void> {
+  // Before Nest creates the queues, so every BullMQ Redis connection is logged.
+  installBullmqConnectionLogging();
+
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   const config = app.get(ConfigService);
   const logger = app.get<Logger>(LOGGER);
@@ -52,24 +47,26 @@ async function bootstrap(): Promise<void> {
   const port = Number(config.get<string>('API_PORT') ?? 4000);
   await app.listen(port, '0.0.0.0');
 
-  logger.info(
-    {
-      event: 'app.started',
-      port,
-      env: config.get('NODE_ENV') ?? 'development',
-      database: maskUrl(config.get<string>('DATABASE_URL')),
-      redis: maskUrl(config.get<string>('REDIS_URL')),
-      queue: QUEUE_NAME,
-      scheduler: config.get('SCHEDULER_ENABLED') !== 'false',
-      trustThreshold: config.get('TRUST_THRESHOLD') ?? '3',
-    },
-    `API listening on http://localhost:${port}/api/v1`,
-  );
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.once(signal, () => {
+      // Closed Redis connections from here on are expected, not "connection lost".
+      markRedisShutdown();
+      logger.info({ event: 'app.shutdown', signal }, `api: ${signal} received, shutting down`);
+    });
+  }
+
+  // Scheduler jobs, then the ready banner: API, Postgres, Redis, BullMQ, Cloudinary, cache.
+  await app
+    .get(RuntimeMonitor)
+    .logStartupReport({ port, bootMs: Math.round(process.uptime() * 1000) })
+    .catch((error: unknown) =>
+      logger.warn({ event: 'app.ready', err: error }, 'API is listening, but the startup report failed'),
+    );
 }
 
 bootstrap().catch((error: unknown) => {
   const logger = createLogger({ level: 'error', pretty: true });
-  logger.fatal({ err: error instanceof Error ? error.stack : error }, 'API failed to start');
+  logger.fatal({ err: error }, `API failed to start: ${error instanceof Error ? error.message : String(error)}`);
   // Setting exitCode alone is not enough: BullMQ workers keep the event loop alive,
   // so a port-bind (EADDRINUSE) or migration-guard failure used to leave this process
   // running as a zombie consumer with stale code. Flush the fatal line, then exit hard.

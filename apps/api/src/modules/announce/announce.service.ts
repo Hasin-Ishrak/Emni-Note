@@ -6,11 +6,12 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { SSE_EVENTS, redisKeys, type NotesAnnouncedEvent } from '@emni/shared';
 import { DatabaseService } from '../../database/database.module';
 import { notes, users } from '../../database/schema';
-import { LOGGER } from '../../common/logger';
+import { LOGGER, plural } from '../../common/logger';
 import { EventBusPort } from '../../common/ports';
 import { RedisService } from '../../common/redis/redis.module';
-import { withRedisLock } from '../../common/redis/redis-lock';
 import { AuditService } from '../audit/audit.service';
+import { runScheduledJob } from '../scheduler/scheduled-run';
+import { SCHEDULES } from '../scheduler/schedules';
 import { buildAnnouncement } from './announce.rules';
 
 const LOCK_TTL_MS = 120_000;
@@ -34,20 +35,18 @@ export class AnnounceService {
     this.enabled = config.get<string>('SCHEDULER_ENABLED') !== 'false';
   }
 
-  @Cron('0 */10 * * * *')
+  @Cron(SCHEDULES.announce.cron, { name: SCHEDULES.announce.name })
   async tick(): Promise<void> {
     if (!this.enabled) return;
-    try {
-      const outcome = await withRedisLock(this.redis, redisKeys.announceLock, LOCK_TTL_MS, () => this.announce());
-      if (!outcome.ran) {
-        this.logger.info({ event: 'announce.lock_skipped' }, 'Announce tick skipped; lock held');
-      }
-    } catch (error) {
-      this.logger.error(
-        { event: 'announce.failed', err: error instanceof Error ? error.message : String(error) },
-        'Announce tick failed',
-      );
-    }
+    // Logs start, lock, "announce: 2 notes announced in 41 ms" and failures with stack.
+    await runScheduledJob(this.redis, this.logger, {
+      job: 'announce',
+      lockKey: redisKeys.announceLock,
+      lockTtlMs: LOCK_TTL_MS,
+      work: () => this.announce(),
+      summarize: (event) => `${plural(event?.count ?? 0, 'note')} announced`,
+      fields: (event) => ({ count: event?.count ?? 0 }),
+    });
   }
 
   /** Claims every unannounced live note and broadcasts one event. Returns it, or null. */

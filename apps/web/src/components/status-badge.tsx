@@ -1,6 +1,11 @@
+'use client';
+
+import { useState } from 'react';
+import { motion } from 'framer-motion';
 import type { NoteCategory, NoteStatus } from '@emni/shared';
-import { Badge } from '@/components/ui/badge';
+import { Badge, badgeVariants } from '@/components/ui/badge';
 import { categoryLabel, categoryLongLabel, statusLabel } from '@/lib/labels';
+import { springs } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 
 type BadgeTone = 'outline' | 'secondary' | 'info' | 'warning' | 'success' | 'destructive' | 'muted';
@@ -27,6 +32,16 @@ const DOT_CLASSES: Record<string, string> = {
   HIDDEN: 'bg-muted-foreground/70',
 };
 
+/**
+ * Counts real changes of `value` (not the first render), so a badge can pop
+ * once when its state flips and stay still otherwise.
+ */
+function useFlips(value: string): number {
+  const [seen, setSeen] = useState({ value, flips: 0 });
+  if (seen.value !== value) setSeen({ value, flips: seen.flips + 1 });
+  return seen.value === value ? seen.flips : seen.flips + 1;
+}
+
 interface StatusBadgeProps {
   status: NoteStatus;
   /** When set, the note is hidden by a moderator and shows "Hidden". */
@@ -34,18 +49,57 @@ interface StatusBadgeProps {
   className?: string;
 }
 
+/** A note's status. It pops once when the status changes while on screen. */
 export function StatusBadge({ status, hiddenAt, className }: StatusBadgeProps) {
   const key = hiddenAt ? 'HIDDEN' : status;
+  const flips = useFlips(key);
   const isLive = key === 'PUBLISHING';
   return (
-    <Badge variant={STATUS_VARIANTS[key] ?? 'outline'} className={cn('gap-1.5', className)}>
+    <motion.span
+      key={flips}
+      initial={flips > 0 ? { scale: 0.72, opacity: 0.5 } : false}
+      animate={{ scale: 1, opacity: 1 }}
+      transition={springs.pop}
+      className={cn(
+        badgeVariants({ variant: STATUS_VARIANTS[key] ?? 'outline' }),
+        'gap-1.5',
+        className,
+      )}
+    >
       <span
         aria-hidden="true"
         className={cn('size-1.5 shrink-0 rounded-full', DOT_CLASSES[key] ?? 'bg-muted-foreground')}
       />
       <span className="truncate">{statusLabel(status, hiddenAt)}</span>
       {isLive && <span className="sr-only">, in progress</span>}
-    </Badge>
+    </motion.span>
+  );
+}
+
+/**
+ * "Being reviewed": a moderator has the note open right now. Pops in when the
+ * claim arrives; the dot breathes softly (still under reduced motion).
+ */
+export function InReviewBadge({
+  label = 'Being reviewed',
+  className,
+}: {
+  label?: string;
+  className?: string;
+}) {
+  return (
+    <motion.span
+      initial={{ scale: 0.7, opacity: 0 }}
+      animate={{ scale: 1, opacity: 1 }}
+      transition={springs.pop}
+      className={cn(badgeVariants({ variant: 'warning' }), 'gap-1.5', className)}
+    >
+      <span
+        aria-hidden="true"
+        className="size-1.5 shrink-0 rounded-full bg-signal motion-safe:animate-soft-pulse"
+      />
+      <span className="truncate">{label}</span>
+    </motion.span>
   );
 }
 

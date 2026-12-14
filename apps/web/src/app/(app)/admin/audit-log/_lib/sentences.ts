@@ -34,6 +34,12 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'comment.deleted': 'Comment removed',
   'note.liked': 'Note liked',
   'note.shared': 'Note shared',
+  'user.banned': 'Account banned',
+  'user.unbanned': 'Ban lifted',
+  'note.review_claimed': 'Review started',
+  'note.review_released': 'Review set aside',
+  'note.duplicated': 'New draft from a note',
+  'note.posted': 'Note posted',
   'http.error': 'Request failed',
 };
 
@@ -67,7 +73,20 @@ const VERBS: Record<string, string> = {
   'comment.deleted': 'removed a comment',
   'note.liked': 'liked a note',
   'note.shared': 'shared a note',
+  'user.banned': 'banned an account',
+  'user.unbanned': 'lifted a ban',
+  'note.review_claimed': 'started reviewing a note',
+  'note.review_released': 'set aside a note without deciding',
+  'note.duplicated': 'started a new draft from a note',
+  'note.posted': 'posted a note',
   'http.error': 'hit an error',
+};
+
+/** Verb phrases for refused attempts, where the plain verb would claim it happened. */
+const FAILURE_VERBS: Record<string, string> = {
+  'user.banned': 'tried to ban an account',
+  'user.unbanned': 'tried to lift a ban',
+  'note.review_claimed': 'tried to open a note for review',
 };
 
 export function auditActionLabel(action: string): string {
@@ -91,8 +110,15 @@ export function auditSentence(entry: AuditLogDto): string {
       : entry.actorId
         ? 'A deleted account'
         : 'The desk');
-  const verb = VERBS[entry.action] ?? humanize(entry.action).toLowerCase();
   const meta = entry.metadata ?? {};
+  const failed = entry.outcome === 'FAILURE';
+  const verb =
+    (failed ? FAILURE_VERBS[entry.action] : undefined) ??
+    (entry.action === 'user.banned' && meta.repeated === true
+      ? 'updated the message on a ban'
+      : undefined) ??
+    VERBS[entry.action] ??
+    humanize(entry.action).toLowerCase();
   const title = text(meta.title);
   const extras: string[] = [];
 
@@ -118,6 +144,12 @@ export function auditSentence(entry: AuditLogDto): string {
     if (entry.action !== 'user.profile_updated' && entry.action !== 'user.password_changed') {
       extras.push(`for ${email}`);
     }
+  }
+
+  // Ban messages read last, so a long one never hides who was banned.
+  if (entry.action === 'user.banned' && !failed) {
+    const message = text(meta.message);
+    extras.push(message ? `with the message “${message}”` : 'without a message');
   }
 
   let sentence = `${actor} ${verb}`;

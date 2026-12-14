@@ -20,6 +20,7 @@ import {
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Notice } from '../../common/decorators/notice.decorator';
 import { Public } from '../../common/decorators/public.decorator';
+import { AllowWhileBanned } from '../../common/decorators/allow-while-banned.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { TokenService } from '../../common/security/token.service';
 import type { AuthenticatedUser } from '../../common/auth.types';
@@ -60,6 +61,7 @@ export class AuthController {
   }
 
   @Public()
+  @AllowWhileBanned()
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Post('login')
   async login(
@@ -73,6 +75,7 @@ export class AuthController {
   }
 
   @Public()
+  @AllowWhileBanned()
   @Post('refresh')
   async refresh(
     @Req() request: Request,
@@ -86,6 +89,7 @@ export class AuthController {
     return session.user;
   }
 
+  @AllowWhileBanned()
   @Post('logout')
   @HttpCode(HttpStatus.NO_CONTENT)
   async logout(
@@ -102,6 +106,7 @@ export class AuthController {
     return this.auth.me(user.id);
   }
 
+  @AllowWhileBanned()
   @Patch('me')
   @Notice('PROFILE_UPDATED')
   updateMe(
@@ -111,6 +116,7 @@ export class AuthController {
     return this.auth.updateProfile(user, body);
   }
 
+  @AllowWhileBanned()
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Patch('password')
   @Notice('PASSWORD_CHANGED')
@@ -136,6 +142,7 @@ export class AuthController {
   }
 
   @Public()
+  @AllowWhileBanned()
   @Get('csrf')
   csrf(@Res({ passthrough: true }) response: Response): { csrfToken: string } {
     const csrfToken = randomBytes(32).toString('base64url');

@@ -17,11 +17,11 @@ const SheetContent = React.forwardRef<
   }
 >(({ className, children, side = 'right', hideClose = false, ...props }, ref) => (
   <DialogPrimitive.Portal>
-    <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-foreground/35 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
+    <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-foreground/35 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:duration-300 data-[state=closed]:duration-200 data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        'fixed inset-y-0 z-50 flex h-full w-[min(22rem,88vw)] flex-col gap-5 overflow-y-auto overscroll-contain border-border bg-popover p-6 text-popover-foreground shadow-lift transition ease-in-out data-[state=closed]:duration-200 data-[state=open]:duration-300',
+        'fixed inset-y-0 z-50 flex h-full w-[min(22rem,88vw)] flex-col gap-5 overflow-y-auto overscroll-contain border-border bg-popover p-6 text-popover-foreground shadow-lift data-[state=closed]:duration-200 data-[state=open]:duration-300 data-[state=open]:ease-out data-[state=closed]:ease-in',
         side === 'right'
           ? 'right-0 rounded-l-2xl border-l data-[state=open]:animate-in data-[state=open]:slide-in-from-right data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right'
           : 'left-0 rounded-r-2xl border-r data-[state=open]:animate-in data-[state=open]:slide-in-from-left data-[state=closed]:animate-out data-[state=closed]:slide-out-to-left',
@@ -32,7 +32,7 @@ const SheetContent = React.forwardRef<
       {children}
       {!hideClose && (
         <DialogPrimitive.Close
-          className="absolute right-3 top-3 inline-flex size-11 items-center justify-center rounded-lg text-muted-foreground transition-all duration-200 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="absolute right-3 top-3 inline-flex size-11 items-center justify-center rounded-lg text-muted-foreground transition-[background-color,color,transform] duration-200 ease-out hover:bg-muted hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label="Close panel"
         >
           <X className="size-4" aria-hidden="true" />

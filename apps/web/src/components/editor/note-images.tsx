@@ -1,199 +1,259 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ImageOff, ImagePlus, Loader2, Lock } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { ImageOff, Lock, X } from 'lucide-react';
 import { toast } from 'sonner';
-import type { AttachmentDto, NoteStatus } from '@emni/shared';
+import type { AttachmentDto } from '@emni/shared';
+import { errorHint, errorMessage, removeNoteAttachment } from '@/lib/api';
+import { queryKeys } from '@/lib/query-keys';
+import { cn } from '@/lib/utils';
+import { CountUp } from '@/components/motion/count-up';
+import { ImageUploader } from '@/components/media/image-uploader';
 import {
-  addNoteAttachment,
-  errorHint,
-  errorMessage,
-  getNoteAttachments,
-  isApiError,
-  removeNoteAttachment,
-  signMediaUpload,
-} from '@/lib/api';
-import { ImageUploader, type UploadedImage, type UploadSignature } from '@/components/media/image-uploader';
-import { MEDIA_LIMITS, describeMediaErrorParts } from '@/components/media/media-errors';
-import { Button } from '@/components/ui/button';
+  describeMediaError,
+  describeMediaErrorParts,
+  validateImageFile,
+} from '@/components/media/media-errors';
+import type { StagedImages } from '@/components/media/use-staged-images';
+import type { Gate } from './composer-state';
+import { ImageLimitDialog, type LimitRequest } from './image-limit-dialog';
+import { fullMessage, keptFirstMessage, planPick, resolveChoice, slotsLeft } from './image-limit';
 
-/** Statuses in which the API lets a writer change a note's images. */
-export const IMAGE_EDITABLE: NoteStatus[] = ['DRAFT', 'REJECTED', 'FAILED'];
+export { IMAGE_EDITABLE } from './composer-state';
 
 export const attachmentsKey = (noteId: string) => ['notes', 'attachments', noteId] as const;
 
-class MediaCodeError extends Error {
-  constructor(readonly code: string, message?: string) {
-    super(message ?? code);
-  }
+interface Rejection {
+  name: string;
+  code: string;
 }
 
-function Frame({ children, aside }: { children: React.ReactNode; aside?: React.ReactNode }) {
-  return (
-    <section
-      aria-labelledby="note-images-title"
-      className="rounded-2xl border border-border/70 bg-card/50 p-4 sm:p-5"
-    >
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-        <div>
-          <h2 id="note-images-title" className="font-serif text-lg font-medium tracking-tight">
-            Images
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Up to {MEDIA_LIMITS.maxFiles}, shown beneath the note as a small gallery.
-          </p>
-        </div>
-        {aside}
-      </div>
-      {children}
-    </section>
-  );
+function photos(count: number): string {
+  return count === 1 ? '1 photo' : `${count} photos`;
+}
+
+interface NoteImagesProps {
+  noteId?: string;
+  /** From imagesGate: open on the desk, settled once the note is sent. */
+  gate: Gate;
+  attachments: AttachmentDto[];
+  loading: boolean;
+  staged: StagedImages;
+  max: number;
+  /** Image storage is not set up on this server. */
+  unavailable?: boolean;
+  /** Lets the composer react to lock and ban answers. */
+  onWriteError?: (error: unknown) => void;
 }
 
 /**
- * The editor's images section. A brand new note has no id yet, so it offers to
- * save the draft first; images can change only while the note is on the desk.
+ * The Images step, open from the start. Picking or dropping only stages local
+ * previews (they show in the preview at once); Post uploads them, with a ring
+ * per photo. There is no save button here on purpose.
  */
 export function NoteImages({
   noteId,
-  status,
-  onSaveFirst,
-  saving,
-}: {
-  noteId?: string;
-  status?: NoteStatus;
-  onSaveFirst: () => void;
-  saving: boolean;
-}) {
+  gate,
+  attachments,
+  loading,
+  staged,
+  max,
+  unavailable = false,
+  onWriteError,
+}: NoteImagesProps) {
   const queryClient = useQueryClient();
-  const [unavailable, setUnavailable] = useState(false);
+  const [rejections, setRejections] = useState<Rejection[]>([]);
+  const [limitRequest, setLimitRequest] = useState<LimitRequest | null>(null);
+  const [announcement, setAnnouncement] = useState('');
 
-  const attachments = useQuery({
-    queryKey: attachmentsKey(noteId ?? 'new'),
-    queryFn: ({ signal }) => getNoteAttachments(noteId as string, signal),
-    enabled: Boolean(noteId),
-  });
+  const locked = !gate.enabled;
+  const used = attachments.length + staged.items.length;
 
   const refresh = useCallback(async () => {
     if (!noteId) return;
     await queryClient.invalidateQueries({ queryKey: attachmentsKey(noteId) });
-    void queryClient.invalidateQueries({ queryKey: ['notes', 'mine', 'detail', noteId] });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.note(noteId) });
   }, [noteId, queryClient]);
 
-  const getSignature = useCallback(async (): Promise<UploadSignature> => {
-    try {
-      return await signMediaUpload();
-    } catch (error) {
-      const code = isApiError(error) ? error.code : 'STORAGE_UNAVAILABLE';
-      if (code === 'MEDIA_NOT_CONFIGURED') setUnavailable(true);
-      throw new MediaCodeError(code, errorMessage(error));
+  const handlePick = (files: File[]) => {
+    if (locked || staged.busy) return;
+    const rejected: Rejection[] = [];
+    const valid: File[] = [];
+    for (const file of files) {
+      const code = validateImageFile(file, Number.POSITIVE_INFINITY);
+      if (code) rejected.push({ name: file.name, code });
+      else valid.push(file);
     }
-  }, []);
+    setRejections(rejected);
+    if (rejected.length > 0) {
+      setAnnouncement(rejected.map((item) => describeMediaError(item.code, item.name)).join(' '));
+    }
 
-  const onUploaded = useCallback(
-    async (result: UploadedImage) => {
-      if (!noteId) throw new MediaCodeError('ATTACHMENT_UPLOAD_INCOMPLETE');
-      try {
-        await addNoteAttachment(noteId, {
-          publicId: result.publicId,
-          originalName: result.originalName,
-        });
-      } catch (error) {
-        // ApiError carries `code`, which the uploader turns into a friendly reason.
-        throw isApiError(error) ? error : new MediaCodeError('ATTACHMENT_UPLOAD_INCOMPLETE');
-      }
-      await refresh();
-    },
-    [noteId, refresh],
-  );
+    const plan = planPick(valid, { saved: attachments.length, staged: staged.items.length, max });
+    if (plan.kind === 'full') {
+      if (plan.drop.length > 0) toast.info(fullMessage(max));
+      return;
+    }
+    if (plan.kind === 'fits') {
+      if (plan.keep.length === 0) return;
+      staged.stage(staged.createCandidates(plan.keep));
+      setAnnouncement(`${photos(plan.keep.length)} added. They upload when you post.`);
+      return;
+    }
+    setLimitRequest({
+      id: Date.now(),
+      candidates: staged.createCandidates(plan.picked),
+      slots: plan.slots,
+    });
+  };
 
-  const onRemove = useCallback(
-    (attachmentId: string) => {
-      if (!noteId) return;
-      const previous = queryClient.getQueryData<AttachmentDto[]>(attachmentsKey(noteId));
-      queryClient.setQueryData<AttachmentDto[]>(
-        attachmentsKey(noteId),
-        (items) => items?.filter((item) => item.id !== attachmentId) ?? [],
-      );
-      removeNoteAttachment(noteId, attachmentId)
-        .then((notice) => toast.success(notice?.text ?? 'Image removed.'))
-        .catch((error: unknown) => {
-          queryClient.setQueryData(attachmentsKey(noteId), previous);
-          toast.error(errorMessage(error), { description: errorHint(error) });
-        })
-        .finally(() => void refresh());
-    },
-    [noteId, queryClient, refresh],
-  );
+  const resolveLimit = (chosen: string[] | null) => {
+    const request = limitRequest;
+    if (!request) return;
+    setLimitRequest(null);
+    const { keep, drop } = resolveChoice(request.candidates, chosen, request.slots);
+    staged.stage(keep);
+    staged.release(drop);
+    if (!chosen || chosen.length === 0) toast(keptFirstMessage(keep.length));
+    setAnnouncement(`${photos(keep.length)} added. The rest were let go.`);
+  };
 
-  if (!noteId) {
-    return (
-      <Frame>
-        <div className="flex flex-col gap-3 rounded-xl border border-dashed border-foreground/15 px-4 py-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-              <ImagePlus className="size-5" aria-hidden="true" />
-            </span>
-            <p className="text-sm text-muted-foreground">
-              Save the draft to add images. It takes a moment, and your words stay right here.
-            </p>
-          </div>
-          <Button variant="outline" size="sm" onClick={onSaveFirst} disabled={saving}>
-            {saving && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
-            Save draft first
-          </Button>
-        </div>
-      </Frame>
+  const handleRemoveSaved = (attachmentId: string) => {
+    if (!noteId) return;
+    const key = attachmentsKey(noteId);
+    const previous = queryClient.getQueryData<AttachmentDto[]>(key);
+    queryClient.setQueryData<AttachmentDto[]>(key, (items) =>
+      (items ?? attachments).filter((item) => item.id !== attachmentId),
     );
-  }
+    removeNoteAttachment(noteId, attachmentId)
+      .then((notice) => {
+        toast.success(notice?.text ?? 'Image removed.');
+        setAnnouncement('Image removed.');
+      })
+      .catch((error: unknown) => {
+        queryClient.setQueryData(key, previous);
+        onWriteError?.(error);
+        toast.error(errorMessage(error), { description: errorHint(error) });
+      })
+      .finally(() => void refresh());
+  };
 
-  if (unavailable) {
-    const parts = describeMediaErrorParts('MEDIA_NOT_CONFIGURED');
-    return (
-      <Frame>
-        <div className="flex items-center gap-3 rounded-xl bg-muted/60 px-4 py-4">
-          <ImageOff className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <p className="text-sm text-muted-foreground">
-            {parts.reason} {parts.hint}
-          </p>
-        </div>
-      </Frame>
-    );
-  }
+  const slots = slotsLeft({ saved: attachments.length, staged: staged.items.length, max });
+  const helper = staged.busy
+    ? 'Uploading your photos…'
+    : staged.items.length > 0
+      ? `${photos(staged.items.length)} added. They upload when you post${slots > 0 ? `, and there is room for ${slots} more` : ''}.`
+      : attachments.length > 0
+        ? slots > 0
+          ? `Your photos are with this note. There is room for ${slots} more.`
+          : 'Your photos are with this note.'
+        : `Pick up to ${max} photos. They show in the preview right away.`;
 
-  const editable = !status || IMAGE_EDITABLE.includes(status);
-  const items = attachments.data ?? [];
+  const settled = !gate.enabled;
 
   return (
-    <Frame
-      aside={
-        !editable ? (
-          <span className="inline-flex items-center gap-1.5 text-2xs text-muted-foreground">
-            <Lock className="size-3" aria-hidden="true" />
-            Settled while the note is out of your hands
-          </span>
-        ) : null
-      }
+    <section
+      id="compose-images"
+      aria-labelledby="compose-images-title"
+      aria-disabled={locked || undefined}
+      className={cn(
+        'scroll-mt-28 rounded-2xl border p-5 transition-[opacity,background-color,border-color] duration-300 motion-reduce:transition-none sm:p-6',
+        locked
+          ? 'border-dashed border-border bg-card/30'
+          : 'border-border/80 bg-card/70 shadow-soft',
+      )}
     >
-      {attachments.isPending ? (
-        <div className="h-[4.5rem] animate-pulse rounded-xl bg-muted motion-reduce:animate-none" />
-      ) : (
-        <ImageUploader
-          value={items}
-          max={MEDIA_LIMITS.maxFiles}
-          disabled={!editable}
-          getSignature={getSignature}
-          onUploaded={onUploaded}
-          onRemove={onRemove}
-        />
-      )}
-      {!editable && (
-        <p className="mt-3 text-xs text-muted-foreground">
-          Images can change while a note is a draft, sent back, or did not send. Take it out of
-          the waiting room to change them.
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2
+            id="compose-images-title"
+            className="flex items-center gap-2 font-serif text-xl font-medium tracking-tight"
+          >
+            Images
+            {locked && <Lock className="size-4 text-muted-foreground" aria-hidden="true" />}
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Up to {max}, shown beneath your note as a small gallery.
+          </p>
+        </div>
+        <p className="shrink-0 text-sm text-muted-foreground">
+          <CountUp value={used} duration={0.4} /> of {max} images
         </p>
+      </header>
+
+      {unavailable ? (
+        <div className="mt-5 flex items-center gap-3 rounded-xl bg-muted/60 px-4 py-4">
+          <ImageOff className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <p className="text-sm text-muted-foreground">
+            {describeMediaErrorParts('MEDIA_NOT_CONFIGURED').reason}{' '}
+            {describeMediaErrorParts('MEDIA_NOT_CONFIGURED').hint}
+          </p>
+        </div>
+      ) : loading ? (
+        <div className="mt-5 h-[4.75rem] animate-pulse rounded-xl bg-muted motion-reduce:animate-none" />
+      ) : settled ? (
+        <div className="mt-5 space-y-3">
+          {attachments.length > 0 && (
+            <ImageUploader
+              saved={attachments}
+              staged={[]}
+              max={max}
+              readOnly
+              onPick={() => undefined}
+            />
+          )}
+          <p className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Lock className="size-3.5" aria-hidden="true" />
+            {gate.reason}
+          </p>
+        </div>
+      ) : (
+        <div className="mt-5">
+          <ImageUploader
+            saved={attachments}
+            staged={staged.items}
+            max={max}
+            pickDisabled={staged.busy}
+            onPick={handlePick}
+            onRemoveSaved={handleRemoveSaved}
+            onRemoveStaged={staged.remove}
+          />
+
+          {rejections.length > 0 && (
+            <div className="mt-4 rounded-xl border border-signal/35 bg-signal-soft/50 px-4 py-3">
+              <div className="flex items-start justify-between gap-3">
+                <ul className="min-w-0 space-y-1 text-xs leading-relaxed text-signal">
+                  {rejections.map((item, index) => (
+                    <li key={`${item.name}${index}`} className="[overflow-wrap:anywhere]">
+                      {describeMediaError(item.code, item.name)}
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  onClick={() => setRejections([])}
+                  aria-label="Dismiss these notes"
+                  className="-m-2 grid size-11 shrink-0 place-items-center rounded-lg text-signal hover:bg-signal-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {staged.items.length === 0 && (
+            <p className="mt-4 text-xs leading-relaxed text-muted-foreground" aria-live="off">
+              {helper}
+            </p>
+          )}
+        </div>
       )}
-    </Frame>
+
+      <p className="sr-only" role="status" aria-live="polite">
+        {announcement}
+      </p>
+      <ImageLimitDialog request={limitRequest} max={max} onResolve={resolveLimit} />
+    </section>
   );
 }

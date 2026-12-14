@@ -15,7 +15,8 @@ import {
   isAbortError,
 } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
-import { formatCount, formatDateTime, relativeTime } from '@/lib/format';
+import { formatDateTime, relativeTime } from '@/lib/format';
+import { READ_ONLY_COPY } from '@/lib/labels';
 import { initials } from '@/lib/utils';
 import { queryKeys } from '@/lib/query-keys';
 import { Button } from '@/components/ui/button';
@@ -25,6 +26,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { QueryError } from '@/components/query-error';
+import { ReadOnlyNote } from '@/components/account/read-only-note';
+import { CountUp } from '@/components/motion/count-up';
 
 export function CommentsSection({
   noteId,
@@ -35,7 +38,7 @@ export function CommentsSection({
   commentCount: number;
   notePath: string;
 }) {
-  const { user } = useAuth();
+  const { user, isBanned } = useAuth();
   const queryClient = useQueryClient();
   const [body, setBody] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -84,7 +87,7 @@ export function CommentsSection({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!user || createMutation.isPending) return;
+    if (!user || isBanned || createMutation.isPending) return;
     const parsed = createCommentSchema.safeParse({ body });
     if (!parsed.success) {
       setError(parsed.error.flatten().fieldErrors.body?.[0] ?? 'Write a comment first.');
@@ -103,7 +106,7 @@ export function CommentsSection({
           Conversation
         </h2>
         <p className="text-sm tabular text-muted-foreground">
-          {formatCount(total)} {total === 1 ? 'comment' : 'comments'}
+          <CountUp value={total} /> {total === 1 ? 'comment' : 'comments'}
         </p>
       </div>
 
@@ -116,6 +119,10 @@ export function CommentsSection({
             <Link href={`/login?next=${encodeURIComponent(notePath)}`}>Sign in to comment</Link>
           </Button>
         </div>
+      ) : isBanned ? (
+        <ReadOnlyNote title={READ_ONLY_COPY.short} className="mt-6">
+          {READ_ONLY_COPY.comment}
+        </ReadOnlyNote>
       ) : (
         <form onSubmit={handleSubmit} className="mt-6" noValidate>
           <div className="space-y-2">
@@ -205,7 +212,8 @@ export function CommentsSection({
         {comments.length > 0 && (
           <ol className="divide-y divide-border/70 border-y border-border/70">
             {comments.map((comment) => {
-              const canDelete = user && (user.id === comment.author.id || user.role === 'ADMIN');
+              const canDelete =
+                user && !isBanned && (user.id === comment.author.id || user.role === 'ADMIN');
               return (
                 <li key={comment.id} className="py-5">
                   <div className="flex gap-3">

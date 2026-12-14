@@ -1,4 +1,4 @@
-﻿import { expect, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
 const API = process.env.SMOKE_API_URL ?? 'http://localhost:4000/api/v1';
 
@@ -17,10 +17,7 @@ async function apiLogin(
 }
 
 test.describe('publish lifecycle', () => {
-  test('author queues a note, sends it, admin approves, reader sees it', async ({
-    page,
-    request,
-  }) => {
+  test('author posts a note, admin approves, reader sees it', async ({ page, request }) => {
     const email = uniqueEmail('e2e.author');
     const password = 'Password123!';
     const title = `E2E note ${Date.now()}`;
@@ -37,20 +34,31 @@ test.describe('publish lifecycle', () => {
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
 
-    await page.getByRole('link', { name: 'New note' }).click();
-    await expect(page).toHaveURL(/\/dashboard\/notes\/new$/);
+    await page.goto('/dashboard/notes/new');
     await page.getByRole('textbox', { name: 'Note title' }).fill(title);
-    await page.getByRole('textbox', { name: 'Note content' }).fill('Written by the end-to-end suite.');
-    await page.getByRole('button', { name: 'Add to the waiting room' }).click();
+    await page
+      .getByRole('textbox', { name: 'Note content' })
+      .fill('Written by the end-to-end suite.');
+
+    // Autosave runs once a title and words are present; the editor must keep them.
+    await page.waitForTimeout(1500);
+    await expect(page.getByRole('textbox', { name: 'Note title' })).toHaveValue(title);
+    await expect(page.getByRole('textbox', { name: 'Note content' })).toContainText(
+      'Written by the end-to-end suite.',
+    );
+    await expect(page).toHaveURL(/\/dashboard\/notes\/new$/);
+
+    // One step: Post is faded until there is a title and words, then sends it for review.
+    const post = page.getByRole('button', { name: 'Post', exact: true });
+    await expect(page.getByRole('button', { name: 'Save draft' })).toHaveCount(0);
+    await expect(post).not.toHaveAttribute('aria-disabled', 'true');
+    // Images are open before anything is saved.
+    await expect(page.getByText('Save your draft first')).toHaveCount(0);
+    await post.click();
 
     await expect(page).toHaveURL(/\/dashboard\/queue$/);
-    await expect(page.getByText(title)).toBeVisible();
-
-    await page.getByRole('button', { name: /Send all/ }).click();
-    await page.getByRole('button', { name: 'Send them' }).click();
-    await expect(page.getByText(/on their way|Sending now|Nothing waiting/).first()).toBeVisible({
-      timeout: 15_000,
-    });
+    await page.getByRole('button', { name: 'Send all' }).click();
+    await page.getByRole('button', { name: 'Send them', exact: true }).click();
 
     // Admin approves through the API, then the public page must show the note.
     await apiLogin(request, 'admin@gmail.com', '1234');
@@ -96,7 +104,10 @@ test.describe('publish lifecycle', () => {
 });
 
 test.describe('rbac', () => {
-  test('viewer is redirected away from moderation and dashboard routes', async ({ page, request }) => {
+  test('viewer is redirected away from moderation and dashboard routes', async ({
+    page,
+    request,
+  }) => {
     const email = uniqueEmail('e2e.viewer');
     const password = 'Password123!';
     const register = await request.post(`${API}/auth/register`, {

@@ -52,7 +52,7 @@ export function Pagination({
           value={pageSize}
           disabled={disabled}
           onChange={(event) => onPageSize(Number(event.target.value))}
-          className="h-11 rounded-lg border border-input bg-card px-2 text-sm text-foreground transition-all duration-200 hover:border-foreground/30 focus-visible:border-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+          className="h-11 rounded-lg border border-input bg-card px-2 text-sm text-foreground transition-[border-color,box-shadow,background-color,color] duration-200 ease-out hover:border-foreground/30 focus-visible:border-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
         >
           {pageSizeOptions.map((option) => (
             <option key={option} value={option}>

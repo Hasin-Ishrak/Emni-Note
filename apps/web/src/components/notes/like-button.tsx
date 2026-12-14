@@ -8,8 +8,11 @@ import { toast } from 'sonner';
 import { errorMessage } from '@/lib/api';
 import { likeNote, unlikeNote } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
-import { Button } from '@/components/ui/button';
+import { READ_ONLY_COPY } from '@/lib/labels';
 import { cn } from '@/lib/utils';
+import { WhyDisabled } from '@/components/account/why-disabled';
+import { CountUp } from '@/components/motion/count-up';
+import { Button } from '@/components/ui/button';
 
 interface LikeButtonProps {
   noteId: string;
@@ -17,7 +20,7 @@ interface LikeButtonProps {
 }
 
 export function LikeButton({ noteId, initialCount }: LikeButtonProps) {
-  const { user } = useAuth();
+  const { user, isBanned } = useAuth();
   const router = useRouter();
   const queryClient = useQueryClient();
   const [liked, setLiked] = useState(false);
@@ -54,27 +57,32 @@ export function LikeButton({ noteId, initialCount }: LikeButtonProps) {
       });
       return;
     }
+    if (isBanned) return;
     mutation.mutate(!liked);
   };
 
   return (
-    <Button
-      variant="outline"
-      onClick={handleClick}
-      disabled={mutation.isPending}
-      aria-pressed={liked}
-      aria-label={liked ? 'Remove your like' : 'Like this note'}
-      className={cn('gap-2', liked && 'border-brand bg-brand-soft text-brand')}
-    >
-      {mutation.isPending ? (
-        <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-      ) : (
-        <Heart className={cn('size-4', liked && 'fill-current')} aria-hidden="true" />
-      )}
-      <span className="tabular">{count}</span>
-      <span className="text-xs font-normal text-muted-foreground">
-        {count === 1 ? 'like' : 'likes'}
-      </span>
-    </Button>
+    <WhyDisabled reason={isBanned ? READ_ONLY_COPY.like : null}>
+      <Button
+        variant="outline"
+        onClick={handleClick}
+        disabled={mutation.isPending || isBanned}
+        aria-pressed={liked}
+        aria-label={liked ? 'Remove your like' : 'Like this note'}
+        className={cn('gap-2', liked && 'border-brand bg-brand-soft text-brand')}
+      >
+        {mutation.isPending ? (
+          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+        ) : (
+          <Heart className={cn('size-4', liked && 'fill-current')} aria-hidden="true" />
+        )}
+        <span className="tabular">
+          <CountUp value={count} />
+        </span>
+        <span className="text-xs font-normal text-muted-foreground">
+          {count === 1 ? 'like' : 'likes'}
+        </span>
+      </Button>
+    </WhyDisabled>
   );
 }

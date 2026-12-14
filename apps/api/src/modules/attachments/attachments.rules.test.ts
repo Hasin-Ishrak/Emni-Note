@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { attachmentRemovalVerdict, isClaimableTmpAsset } from './attachments.rules';
+import { NOTE_STATUSES } from '@emni/shared';
+import { attachmentRemovalVerdict, canChangeImages, isClaimableTmpAsset } from './attachments.rules';
 
 describe('isClaimableTmpAsset', () => {
   it('accepts the exact emni/tmp asset that was named', () => {
@@ -18,11 +19,12 @@ describe('isClaimableTmpAsset', () => {
 describe('attachmentRemovalVerdict', () => {
   const author = { id: 'u1', role: 'AUTHOR' as const };
 
-  it('lets writers remove images from their own editable notes only', () => {
-    for (const status of ['DRAFT', 'REJECTED', 'FAILED'] as const) {
+  it('lets writers remove images from their own drafts and failed sends only', () => {
+    for (const status of ['DRAFT', 'FAILED'] as const) {
       expect(attachmentRemovalVerdict(author, { authorId: 'u1', status })).toBe('OK');
     }
-    for (const status of ['PENDING_REVIEW', 'APPROVED', 'PUBLISHED', 'QUEUED', 'PUBLISHING'] as const) {
+    // Declined notes are locked now: they stay exactly as they were reviewed.
+    for (const status of ['REJECTED', 'PENDING_REVIEW', 'PUBLISHED', 'QUEUED', 'PUBLISHING'] as const) {
       expect(attachmentRemovalVerdict(author, { authorId: 'u1', status })).toBe('INVALID_TRANSITION');
     }
     expect(attachmentRemovalVerdict(author, { authorId: 'u2', status: 'DRAFT' })).toBe('NOTE_NOT_OWNED');
@@ -37,5 +39,12 @@ describe('attachmentRemovalVerdict', () => {
     expect(attachmentRemovalVerdict({ id: 'v1', role: 'VIEWER' }, { authorId: 'u2', status: 'DRAFT' })).toBe(
       'NOTE_NOT_OWNED',
     );
+  });
+});
+
+describe('canChangeImages', () => {
+  it('allows adding images only to drafts and failed sends', () => {
+    const allowed = NOTE_STATUSES.filter((status) => canChangeImages(status));
+    expect(allowed).toEqual(['DRAFT', 'FAILED']);
   });
 });

@@ -2,8 +2,12 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import type {
+  AccountStatusEvent,
   NoteProgressEvent,
+  NoteReviewClaimEvent,
+  PublicUserDto,
   NoteVisibilityEvent,
   QueueBatchDto,
   QueueBatchEvent,
@@ -11,7 +15,8 @@ import type {
   ReviewEvent,
 } from '@emni/shared';
 import { API_BASE } from './api';
-import { queueKeys } from './query-keys';
+import { READ_ONLY_COPY } from './labels';
+import { queryKeys, queueKeys } from './query-keys';
 
 export type SseConnection = 'connecting' | 'open' | 'reconnecting' | 'closed';
 
@@ -26,6 +31,8 @@ export const AUTHOR_EVENT_NAMES = [
   'note.reviewed',
   'note.hidden',
   'note.unhidden',
+  'note.review_claim',
+  'account.status',
   'heartbeat',
 ] as const;
 
@@ -41,6 +48,8 @@ export type AuthorEventPayload =
     }
   | { name: 'note.reviewed'; data: ReviewEvent }
   | { name: 'note.hidden' | 'note.unhidden'; data: NoteVisibilityEvent }
+  | { name: 'note.review_claim'; data: NoteReviewClaimEvent }
+  | { name: 'account.status'; data: AccountStatusEvent }
   | { name: 'heartbeat'; data: unknown };
 
 export interface AuthorEvent {
@@ -89,6 +98,15 @@ function isNoteProgress(value: unknown): value is NoteProgressEvent {
     typeof record.noteId === 'string' &&
     typeof record.status === 'string' &&
     typeof record.progress === 'number'
+  );
+}
+
+function isAccountStatus(value: unknown): value is AccountStatusEvent {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Partial<AccountStatusEvent>;
+  return (
+    typeof record.userId === 'string' &&
+    (record.bannedAt === null || typeof record.bannedAt === 'string')
   );
 }
 
@@ -155,9 +173,7 @@ export function useAuthorEvents(
     };
 
     const invalidate = (queryKey: QueryKey) => {
-      queryClient
-        .invalidateQueries({ queryKey }, { cancelRefetch: false })
-        .catch(() => undefined);
+      queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false }).catch(() => undefined);
     };
 
     // One burst of SSE events publishes several keys at once. Collect them in a
@@ -212,7 +228,13 @@ export function useAuthorEvents(
           if (!isNoteProgress(data)) return;
           setProgress((current) => ({ ...current, [data.noteId]: data }));
           if (name !== 'note.publishing') {
-            refreshQueueLists(queueKeys.page, queueKeys.snapshot, queueKeys.batch, ['notes']);
+            refreshQueueLists(
+              queueKeys.page,
+              queueKeys.snapshot,
+              queueKeys.batch,
+              ['notes'],
+              queryKeys.dashboardOverview,
+            );
           }
           emit({ name, data });
           return;
@@ -225,6 +247,7 @@ export function useAuthorEvents(
             queueKeys.batch,
             ['notes'],
             ['reviews'],
+            queryKeys.dashboardOverview,
           );
           emit({ name, data: data as ReviewEvent });
           return;
@@ -232,8 +255,47 @@ export function useAuthorEvents(
         case 'note.hidden':
         case 'note.unhidden': {
           if (!hasNoteId(data)) return;
-          refreshQueueLists(['notes']);
+          refreshQueueLists(['notes'], queryKeys.dashboardOverview);
           emit({ name, data: data as NoteVisibilityEvent });
+          return;
+        }
+        case 'note.review_claim': {
+          // A moderator opened (or let go of) one of this writer's notes: the
+          // note's edit lock changed, so its detail, every list and the
+          // dashboard need a fresh read.
+          if (!hasNoteId(data)) return;
+          refreshQueueLists(queryKeys.note(data.noteId), ['notes'], queryKeys.dashboardOverview);
+          emit({ name, data: data as NoteReviewClaimEvent });
+          return;
+        }
+        case 'account.status': {
+          if (!isAccountStatus(data)) return;
+          const banned = Boolean(data.bannedAt);
+          // Flip the gates at once, then refetch for the full record (who banned, when).
+          queryClient.setQueryData<PublicUserDto | null>(queryKeys.authMe, (current) =>
+            current && current.id === data.userId
+              ? {
+                  ...current,
+                  bannedAt: data.bannedAt,
+                  banReason: data.banReason,
+                  bannedBy: banned ? current.bannedBy : null,
+                }
+              : current,
+          );
+          invalidate(queryKeys.authMe);
+          refreshQueueLists(['notes'], queryKeys.dashboardOverview);
+          if (banned) {
+            toast(READ_ONLY_COPY.short, {
+              id: 'account-status',
+              description: data.banReason?.trim()
+                ? `A moderator left you a message: ${data.banReason.trim()}`
+                : 'You can still read every note.',
+              duration: 10_000,
+            });
+          } else {
+            toast.success(READ_ONLY_COPY.welcomeBack, { id: 'account-status' });
+          }
+          emit({ name, data });
           return;
         }
         default:

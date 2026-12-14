@@ -16,6 +16,7 @@
  */
 import { useGSAP } from '@gsap/react';
 import { gsap } from 'gsap';
+import type { TargetAndTransition, Transition, Variants } from 'framer-motion';
 import type { RefObject } from 'react';
 
 gsap.registerPlugin(useGSAP);
@@ -221,3 +222,108 @@ export function pulse(targets: MotionTargets, options: PulseOptions = {}) {
     transformOrigin: '50% 50%',
   });
 }
+
+/* -------------------------------------------------------------------------- */
+/* Framer Motion: shared durations, easings and variants                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Seconds. Micro interactions sit between 150 and 300ms: quick enough to feel
+ * instant, slow enough to show what changed. Exits are a little faster than
+ * entrances.
+ */
+export const durations = {
+  /** Press, hover colour. */
+  fast: 0.15,
+  /** Dropdowns, tooltips, small state changes. */
+  base: 0.2,
+  /** Page and card entrances. */
+  slow: 0.28,
+  /** Bell swing, larger one off moments. */
+  slower: 0.6,
+  /** Count up numbers. */
+  count: 1,
+} as const;
+
+/** Cubic bezier curves, shared with the Tailwind `ease-out` and `ease-spring` utilities. */
+export const easings = {
+  out: [0.22, 1, 0.36, 1],
+  inOut: [0.65, 0, 0.35, 1],
+  in: [0.4, 0, 1, 1],
+} as const satisfies Record<string, readonly [number, number, number, number]>;
+
+/** A soft spring for things that move into place (the nav indicator, badges). */
+export const springs = {
+  snappy: { type: 'spring', stiffness: 520, damping: 38, mass: 0.7 },
+  gentle: { type: 'spring', stiffness: 300, damping: 30, mass: 0.8 },
+  pop: { type: 'spring', stiffness: 640, damping: 22, mass: 0.6 },
+} as const satisfies Record<string, Transition>;
+
+/** Page enter: a short fade and rise. Use with initial="hidden" animate="show". */
+export const pageEnter: Variants = {
+  hidden: { opacity: 0, y: 8 },
+  show: { opacity: 1, y: 0, transition: { duration: durations.slow, ease: easings.out } },
+};
+
+/** Fade and rise for one item. Pair with `staggerContainer` on the parent. */
+export const fadeRise: Variants = {
+  hidden: { opacity: 0, y: 10 },
+  show: { opacity: 1, y: 0, transition: { duration: durations.slow, ease: easings.out } },
+};
+
+/** Parent for staggered lists and card grids. */
+export function staggerContainer(stagger = 0.05, delayChildren = 0): Variants {
+  return {
+    hidden: {},
+    show: { transition: { staggerChildren: stagger, delayChildren } },
+  };
+}
+
+/** Small things that appear: badges, chips, counts. */
+export const popIn: Variants = {
+  hidden: { opacity: 0, scale: 0.6 },
+  show: { opacity: 1, scale: 1, transition: springs.pop },
+  exit: { opacity: 0, scale: 0.6, transition: { duration: durations.fast, ease: easings.in } },
+};
+
+/** Icon swap, for example sun to moon: rotate and morph through a small scale. */
+export const iconSwap: Variants = {
+  hidden: { opacity: 0, rotate: -90, scale: 0.5 },
+  show: {
+    opacity: 1,
+    rotate: 0,
+    scale: 1,
+    transition: { duration: durations.slow, ease: easings.out },
+  },
+  exit: {
+    opacity: 0,
+    rotate: 90,
+    scale: 0.5,
+    transition: { duration: durations.base, ease: easings.in },
+  },
+};
+
+/** Card hover lift and press, for motion elements: whileHover={hoverLift} whileTap={press}. */
+export const hoverLift = { y: -2, transition: { duration: durations.base, ease: easings.out } };
+export const press = { scale: 0.97, transition: { duration: durations.fast, ease: easings.out } };
+
+/** Keyframes for a bell that rings once. */
+export const bellRing: TargetAndTransition = {
+  rotate: [0, 16, -14, 10, -6, 3, 0],
+  transition: { duration: durations.slower, ease: easings.inOut },
+};
+
+// framer-motion 11 types `pathLength` oddly under the React 19 SVG types; at
+// runtime it is a plain number from 0 to 1.
+function pathLengthTarget(length: number, transition?: Transition): TargetAndTransition {
+  return { pathLength: length, ...(transition ? { transition } : {}) } as unknown as TargetAndTransition;
+}
+
+/**
+ * SVG strokes that draw themselves in. Pass the share to draw as `custom`
+ * (1 for a whole line, 0.66 for two thirds of a ring).
+ */
+export const drawPath: Variants = {
+  hidden: pathLengthTarget(0),
+  show: (length: number = 1) => pathLengthTarget(length, { duration: 0.9, ease: easings.out }),
+};

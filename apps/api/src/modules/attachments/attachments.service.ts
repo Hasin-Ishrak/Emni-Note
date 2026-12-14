@@ -26,7 +26,7 @@ import {
 } from '../media/media-rules';
 import { PublishStepError } from '../publishing/publish-errors';
 import { attachmentName, toAttachmentDto } from './attachments.mapper';
-import { EDITABLE_STATUSES, attachmentRemovalVerdict, isClaimableTmpAsset } from './attachments.rules';
+import { attachmentRemovalVerdict, canChangeImages, isClaimableTmpAsset } from './attachments.rules';
 
 function isUniqueViolation(error: unknown): boolean {
   for (let current: unknown = error, depth = 0; current && depth < 4; depth += 1) {
@@ -76,7 +76,7 @@ export class AttachmentsService {
   ): Promise<AttachmentDto> {
     const note = await this.loadNote(noteId);
     if (note.authorId !== user.id) throw new AppError('NOTE_NOT_OWNED');
-    if (!EDITABLE_STATUSES.includes(note.status)) throw new AppError('INVALID_TRANSITION');
+    if (!canChangeImages(note.status)) throw new AppError('INVALID_TRANSITION');
     if (!this.media.isConfigured()) throw new AppError('MEDIA_NOT_CONFIGURED');
 
     const existing = await loadAttachments(this.database.db, noteId);
